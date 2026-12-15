@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AudioRouter.Core/AudioRouter.Core.csproj" />
+    <Project Path="src/AudioRouter.Desktop/AudioRouter.Desktop.csproj" />
+    <Project Path="src/AudioRouter.Infrastructure/AudioRouter.Infrastructure.csproj" />
+  </Folder>
+</Solution>
