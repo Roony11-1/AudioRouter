@@ -8,28 +8,25 @@ using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Desktop;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
-    private MMDeviceEnumerator? _enumerator;
+    private readonly List<IDisposable> _disposables = [];
+    private MainViewModel? _viewModel;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        var _enumerator = new MMDeviceEnumerator();
-        var notificationClient = _enumerator.CreateNotificationClient();
+        var enumerator = new MMDeviceEnumerator();
 
-        IAudioDeviceProvider provider = new NAudioDeviceProvider(_enumerator);
-        IAudioDeviceMonitor monitor = new NAudioDeviceMonitor(notificationClient);
-
+        IAudioDeviceProvider provider = new NAudioDeviceProvider(enumerator);
         var useCase = new GetOutputDevices(provider);
-        var viewModel = new MainViewModel(useCase, monitor);
+        _viewModel = new MainViewModel(useCase);
+        _disposables.Add(_viewModel);
 
         var window = new MainWindow
         {
-            DataContext = viewModel
+            DataContext = _viewModel
         };
 
         window.Show();
@@ -37,9 +34,12 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _enumerator?.Dispose();
+        // Liberar en orden inverso
+        for (var i = _disposables.Count - 1; i >= 0; i--)
+            _disposables[i].Dispose();
+
+        _viewModel = null;
 
         base.OnExit(e);
     }
 }
-
