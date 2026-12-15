@@ -93,10 +93,21 @@
                             </StackPanel>
 
                             <Ellipse Grid.Column="1"
-                                     Width="10"
-                                     Height="10"
-                                     Fill="#22A06B"
-                                     VerticalAlignment="Center"/>
+                                    Width="10"
+                                    Height="10"
+                                    VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="#D64545"/>
+
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State.IsAvaliable}" Value="True">
+                                                <Setter Property="Fill" Value="#22A06B"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
                         </Grid>
                     </Border>
                 </DataTemplate>

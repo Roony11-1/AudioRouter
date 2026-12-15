@@ -2,7 +2,7 @@ namespace AudioRouter.Core.Domain.Models;
 
 public abstract class AudioDeviceState
 {
-    public abstract bool IsAvaliable();
+    public abstract bool IsAvaliable { get; }
 
     private AudioDeviceState()
     {
@@ -11,19 +11,19 @@ public abstract class AudioDeviceState
 
     public sealed class Active : AudioDeviceState
     {
-        public override bool IsAvaliable() => true;
+        public override bool IsAvaliable => true;
         public override string ToString() => "Active";
     }
 
     public sealed class Unplugged : AudioDeviceState
     {
-        public override bool IsAvaliable() => false;
+        public override bool IsAvaliable => false;
         public override string ToString() => "Unplugged";
     }
 
     public sealed class NotPresent : AudioDeviceState
     {
-        public override bool IsAvaliable() => false;
+        public override bool IsAvaliable => false;
         public override string ToString() => "Not Present";
     }
 }
