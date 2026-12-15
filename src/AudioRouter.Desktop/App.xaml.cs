@@ -4,6 +4,7 @@ using AudioRouter.Core.Application.UseCases;
 using AudioRouter.Desktop.ViewModel;
 using AudioRouter.Desktop.Views;
 using AudioRouter.Infrastructure.Windows.CoreAudio;
+using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Desktop;
 
@@ -12,14 +13,19 @@ namespace AudioRouter.Desktop;
 /// </summary>
 public partial class App : Application
 {
+    private MMDeviceEnumerator? _enumerator;
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        IAudioDeviceProvider provider = new NAudioDeviceProvider();
+        var _enumerator = new MMDeviceEnumerator();
+        var notificationClient = _enumerator.CreateNotificationClient();
+
+        IAudioDeviceProvider provider = new NAudioDeviceProvider(_enumerator);
+        IAudioDeviceMonitor monitor = new NAudioDeviceMonitor(notificationClient);
 
         var useCase = new GetOutputDevices(provider);
-        var viewModel = new MainViewModel(useCase);
+        var viewModel = new MainViewModel(useCase, monitor);
 
         var window = new MainWindow
         {
@@ -27,6 +33,13 @@ public partial class App : Application
         };
 
         window.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _enumerator?.Dispose();
+
+        base.OnExit(e);
     }
 }
 

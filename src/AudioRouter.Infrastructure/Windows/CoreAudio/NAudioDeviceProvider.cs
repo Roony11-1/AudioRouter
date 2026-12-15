@@ -4,14 +4,14 @@ using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Infrastructure.Windows.CoreAudio;
 
-public sealed class NAudioDeviceProvider() : IAudioDeviceProvider
+public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudioDeviceProvider
 {
+    private readonly MMDeviceEnumerator _enumerator = enumerator;
+
     public IReadOnlyList<AudioDevice> GetOutputDevices()
     {
-        using var enumerator = new MMDeviceEnumerator();
-
-        return [.. enumerator
+        return [.. _enumerator
             .EnumerateAudioEndPoints(DataFlow.Render, DeviceState.All)
-            .Select(NAudioDeviceMapper.ToDomain)];
+            .Select(AudioDeviceMapper.ToDomain)];
     }
 }
