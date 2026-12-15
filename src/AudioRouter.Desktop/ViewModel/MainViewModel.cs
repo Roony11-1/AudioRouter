@@ -17,9 +17,7 @@ public sealed class MainViewModel : IDisposable
         _subscription = getOutputDevices
             .Execute()
             .ObserveOnDispatcher()
-            .Subscribe(
-                ReplaceDevices,
-                ex => Debug.WriteLine(ex));
+            .Subscribe(ReplaceDevices, ex => Debug.WriteLine(ex));
     }
 
     private void ReplaceDevices(IReadOnlyList<AudioDevice> devices)
