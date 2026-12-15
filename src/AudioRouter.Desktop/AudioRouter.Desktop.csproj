@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AudioRouter.Core\AudioRouter.Core.csproj" />
+    <ProjectReference Include="..\AudioRouter.Infrastructure\AudioRouter.Infrastructure.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
