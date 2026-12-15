@@ -3,7 +3,7 @@ using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Infrastructure.Windows.CoreAudio;
 
-public static class NAudioDeviceStateFactory
+public static class AudioDeviceStateFactory
 {
     public static AudioDeviceState Create(DeviceState state)
     {

@@ -4,29 +4,42 @@ using AudioRouter.Core.Application.UseCases;
 using AudioRouter.Desktop.ViewModel;
 using AudioRouter.Desktop.Views;
 using AudioRouter.Infrastructure.Windows.CoreAudio;
+using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Desktop;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
+    private readonly List<IDisposable> _disposables = [];
+    private MainViewModel? _viewModel;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        IAudioDeviceProvider provider = new NAudioDeviceProvider();
+        var enumerator = new MMDeviceEnumerator();
 
+        IAudioDeviceProvider provider = new NAudioDeviceProvider(enumerator);
         var useCase = new GetOutputDevices(provider);
-        var viewModel = new MainViewModel(useCase);
+        _viewModel = new MainViewModel(useCase);
+        _disposables.Add(_viewModel);
 
         var window = new MainWindow
         {
-            DataContext = viewModel
+            DataContext = _viewModel
         };
 
         window.Show();
     }
-}
 
+    protected override void OnExit(ExitEventArgs e)
+    {
+        // Liberar en orden inverso
+        for (var i = _disposables.Count - 1; i >= 0; i--)
+            _disposables[i].Dispose();
+
+        _viewModel = null;
+
+        base.OnExit(e);
+    }
+}
