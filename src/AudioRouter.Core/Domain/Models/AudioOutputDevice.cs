@@ -4,7 +4,7 @@ public sealed class AudioOutputDevice(
     string id, 
     string fiendlyName, 
     AudioDeviceState state,
-    IReadOnlyList<AudioSesion> sessions) : AudioDevice(id, fiendlyName, state, sessions)
+    IReadOnlyList<AudioSession> sessions) : AudioDevice(id, fiendlyName, state, sessions)
 {
     
 }

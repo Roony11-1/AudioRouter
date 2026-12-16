@@ -1,6 +1,6 @@
 namespace AudioRouter.Core.Domain.Models;
 
-public sealed class AudioSesion(
+public sealed class AudioSession(
     string processName,
     int processId,
     AudioSessionState state,

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using AudioRouter.Core.Application.Interfaces;
@@ -26,7 +27,18 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
     {
         return Observable.Create<IReadOnlyList<TDevice>>(observer =>
         {
-            var notifier = new AudioDeviceChangeNotifier(enumerator, flow);
+            var deviceNotifier = new AudioDeviceChangeNotifier(enumerator, flow);
+            AudioSessionChangeNotifier sessionNotifier;
+            try
+            {
+                sessionNotifier = new AudioSessionChangeNotifier(enumerator, flow);
+            }
+            catch
+            {
+                deviceNotifier.Dispose();
+                throw;
+            }
+
             var gate = new Lock();
             var disposed = false;
 
@@ -47,9 +59,26 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
                 }
             }
 
-            notifier.Changed += Emit;
+            // Todo cambio de dispositivo dispara además un resync de los
+            // endpoints activos del notifier de sesiones (endpoints
+            // conectados/activados con la app en marcha quedan cubiertos).
+            var deviceChanges = Observable.FromEvent(
+                    h => deviceNotifier.Changed += h,
+                    h => deviceNotifier.Changed -= h)
+                .Do(_ => sessionNotifier.QueueResync());
 
-            Emit(); // estado inicial
+            var sessionChanges = Observable.FromEvent(
+                h => sessionNotifier.Changed += h,
+                h => sessionNotifier.Changed -= h);
+
+            // Los cambios de volumen disparan ráfagas de eventos: el Throttle
+            // agrupa la ráfaga en una única emisión del snapshot.
+            var subscription = deviceChanges
+                .Merge(sessionChanges)
+                .Throttle(TimeSpan.FromMilliseconds(100))
+                .Subscribe(_ => Emit(), ex => Debug.WriteLine(ex));
+
+            Emit(); // estado inicial, inmediato y sin throttle
 
             return Disposable.Create(() =>
             {
@@ -59,8 +88,9 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
                     disposed = true;
                 }
 
-                notifier.Changed -= Emit;
-                notifier.Dispose();
+                subscription.Dispose();
+                sessionNotifier.Dispose();
+                deviceNotifier.Dispose();
             });
         });
     }

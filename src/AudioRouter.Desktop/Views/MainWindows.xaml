@@ -15,42 +15,143 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="18">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
+                <StackPanel>
 
-                    <StackPanel>
-                        <TextBlock Text="{Binding FriendlyName}"
-                                   FontSize="15"
-                                   FontWeight="SemiBold"
-                                   Foreground="#20242C"/>
-                        <TextBlock Text="{Binding State}"
-                                   FontSize="12"
-                                   Foreground="#737985"
-                                   Margin="0,6,0,0"/>
-                    </StackPanel>
+                    <!-- Cabecera del dispositivo -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
 
-                    <Ellipse Grid.Column="1"
-                             Width="10"
-                             Height="10"
-                             VerticalAlignment="Center">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="#D64545"/>
+                        <StackPanel>
+                            <TextBlock Text="{Binding FriendlyName}"
+                                    FontSize="15"
+                                    FontWeight="SemiBold"
+                                    Foreground="#20242C"/>
+                            <TextBlock Text="{Binding State}"
+                                    FontSize="12"
+                                    Foreground="#737985"
+                                    Margin="0,6,0,0"/>
+                        </StackPanel>
+
+                        <Ellipse Grid.Column="1"
+                                Width="10"
+                                Height="10"
+                                VerticalAlignment="Center">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="#D64545"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding State.IsAvaliable}" Value="True">
+                                            <Setter Property="Fill" Value="#22A06B"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                    </Grid>
+
+                    <!-- Separador -->
+                    <Border Height="1"
+                            Background="#EEF0F3"
+                            Margin="0,14,0,12"/>
+
+                    <!-- Sesiones -->
+                    <TextBlock Text="Sessions"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="#737985"
+                            Margin="0,0,0,8"/>
+
+                    <!-- Lista de sesiones (visible si hay) -->
+                    <ItemsControl ItemsSource="{Binding Sessions}">
+                        <ItemsControl.Style>
+                            <Style TargetType="ItemsControl">
+                                <Setter Property="Visibility" Value="Visible"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding State.IsAvaliable}" Value="True">
-                                        <Setter Property="Fill" Value="#22A06B"/>
+                                    <DataTrigger Binding="{Binding Sessions.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                </Grid>
+                        </ItemsControl.Style>
+
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding ProcessName}"
+                                                FontSize="13"
+                                                Foreground="#20242C"/>
+
+                                        <TextBlock Text="{Binding ProcessId, StringFormat='PID {0}'}"
+                                                FontSize="11"
+                                                Foreground="#9AA0AA"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center"/>
+
+                                        <TextBlock Text="[system]"
+                                                FontSize="11"
+                                                Foreground="#9AA0AA"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSystem}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <TextBlock Text="{Binding State}"
+                                                FontSize="11"
+                                                Foreground="#737985"
+                                                VerticalAlignment="Center"/>
+
+                                        <TextBlock Text="{Binding Volume, StringFormat='{}{0:P0}'}"
+                                                FontSize="11"
+                                                Foreground="#737985"
+                                                Margin="10,0,0,0"
+                                                VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Mensaje si no hay sesiones -->
+                    <TextBlock Text="No sessions"
+                            FontSize="12"
+                            Foreground="#9AA0AA"
+                            FontStyle="Italic">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Sessions.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                </StackPanel>
             </Border>
         </DataTemplate>
-
+        
         <Style x:Key="DeviceListViewStyle" TargetType="ListView">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
