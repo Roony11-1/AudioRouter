@@ -10,11 +10,23 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
 {
     private readonly AudioDeviceEnumerator _enumerator = new(enumerator);
 
-    public IObservable<IReadOnlyList<AudioDevice>> ObserveOutputDevices()
+    public IObservable<IReadOnlyList<AudioOutputDevice>> ObserveOutputDevices()
+        => Observe(
+            DataFlow.Render,
+            () => _enumerator.GetOutputDevices());
+
+    public IObservable<IReadOnlyList<AudioInputDevice>> ObserveInputDevices()
+        => Observe(
+            DataFlow.Capture,
+            () => _enumerator.GetInputDevices());
+
+    private IObservable<IReadOnlyList<TDevice>> Observe<TDevice>(
+        DataFlow flow,
+        Func<IReadOnlyList<TDevice>> snapshot)
     {
-        return Observable.Create<IReadOnlyList<AudioDevice>>(observer =>
+        return Observable.Create<IReadOnlyList<TDevice>>(observer =>
         {
-            var notifier = new AudioDeviceChangeNotifier(enumerator);
+            var notifier = new AudioDeviceChangeNotifier(enumerator, flow);
             var gate = new Lock();
             var disposed = false;
 
@@ -22,12 +34,11 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
             {
                 lock (gate)
                 {
-                    if (disposed) 
-                        return;
+                    if (disposed) return;
 
                     try
                     {
-                        observer.OnNext(_enumerator.GetOutputDevices());
+                        observer.OnNext(snapshot());
                     }
                     catch (Exception ex)
                     {
@@ -38,15 +49,13 @@ public sealed class NAudioDeviceProvider(MMDeviceEnumerator enumerator) : IAudio
 
             notifier.Changed += Emit;
 
-            // Estado inicial
-            Emit();
+            Emit(); // estado inicial
 
             return Disposable.Create(() =>
             {
                 lock (gate)
                 {
-                    if (disposed) 
-                        return;
+                    if (disposed) return;
                     disposed = true;
                 }
 

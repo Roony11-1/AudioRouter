@@ -5,13 +5,15 @@ namespace AudioRouter.Infrastructure.Windows.CoreAudio;
 internal sealed class AudioDeviceChangeNotifier : IDisposable
 {
     private readonly MMDeviceNotificationClient _client;
+    private readonly DataFlow _flow;
     private readonly Lock _gate = new();
     private bool _disposed;
 
     public event Action? Changed;
 
-    public AudioDeviceChangeNotifier(MMDeviceEnumerator enumerator)
+    public AudioDeviceChangeNotifier(MMDeviceEnumerator enumerator, DataFlow flow)
     {
+        _flow = flow;
         _client = enumerator.CreateNotificationClient();
         _client.DeviceAdded += OnDeviceChanged;
         _client.DeviceRemoved += OnDeviceChanged;
@@ -23,7 +25,7 @@ internal sealed class AudioDeviceChangeNotifier : IDisposable
 
     private void OnDefaultDeviceChanged(object? sender, DefaultDeviceChangedEventArgs e)
     {
-        if (e.Flow == DataFlow.Render)
+        if (e.Flow == _flow)
             Raise();
     }
 

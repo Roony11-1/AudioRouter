@@ -8,25 +8,44 @@ namespace AudioRouter.Desktop.ViewModel;
 
 public sealed class MainViewModel : IDisposable
 {
-    private readonly IDisposable _subscription;
+    private readonly IDisposable _outputSubscription;
+    private readonly IDisposable _inputSubscription;
 
-    public ObservableCollection<AudioDevice> Devices { get; } = [];
+    public ObservableCollection<AudioOutputDevice> OutputDevices { get; } = [];
+    public ObservableCollection<AudioInputDevice> InputDevices { get; } = [];
 
-    public MainViewModel(GetOutputDevices getOutputDevices)
+    public MainViewModel(
+        GetOutputDevices getOutputDevices,
+        GetInputDevices getInputDevices)
     {
-        _subscription = getOutputDevices
+        _outputSubscription = getOutputDevices
             .Execute()
             .ObserveOnDispatcher()
-            .Subscribe(ReplaceDevices, ex => Debug.WriteLine(ex));
+            .Subscribe(ReplaceOutputDevices, ex => Debug.WriteLine(ex));
+
+        _inputSubscription = getInputDevices
+            .Execute()
+            .ObserveOnDispatcher()
+            .Subscribe(ReplaceInputDevices, ex => Debug.WriteLine(ex));
     }
 
-    private void ReplaceDevices(IReadOnlyList<AudioDevice> devices)
+    private void ReplaceOutputDevices(IReadOnlyList<AudioOutputDevice> devices)
     {
-        Devices.Clear();
-        
+        OutputDevices.Clear();
         foreach (var device in devices)
-            Devices.Add(device);
+            OutputDevices.Add(device);
     }
 
-    public void Dispose() => _subscription.Dispose();
+    private void ReplaceInputDevices(IReadOnlyList<AudioInputDevice> devices)
+    {
+        InputDevices.Clear();
+        foreach (var device in devices)
+            InputDevices.Add(device);
+    }
+
+    public void Dispose()
+    {
+        _outputSubscription.Dispose();
+        _inputSubscription.Dispose();
+    }
 }

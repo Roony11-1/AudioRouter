@@ -7,16 +7,25 @@ internal sealed class AudioDeviceEnumerator(MMDeviceEnumerator enumerator)
 {
     private readonly MMDeviceEnumerator _enumerator = enumerator;
 
-    public IReadOnlyList<AudioDevice> GetOutputDevices()
+    public IReadOnlyList<AudioOutputDevice> GetOutputDevices()
     {
-        using var devices = _enumerator.EnumerateAudioEndPoints(
-            DataFlow.Render,
-            DeviceState.All);
+        using var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.All);
 
         return [.. devices.Select(device =>
         {
             using (device)
-                return AudioDeviceMapper.ToDomain(device);
+                return AudioDeviceMapper.OutputToDomain(device);
+        })];
+    }
+
+    public IReadOnlyList<AudioInputDevice> GetInputDevices()
+    {
+        using var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.All);
+
+        return [.. devices.Select(device =>
+        {
+            using (device)
+                return AudioDeviceMapper.InputToDomain(device);
         })];
     }
 }

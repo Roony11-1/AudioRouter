@@ -12,6 +12,7 @@ public static class AudioDeviceStateFactory
             DeviceState.Active => new AudioDeviceState.Active(),
             DeviceState.Unplugged => new AudioDeviceState.Unplugged(),
             DeviceState.NotPresent => new AudioDeviceState.NotPresent(),
+            DeviceState.Disabled => new AudioDeviceState.Disabled(),
 
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Unsupported audio device state.")
         };

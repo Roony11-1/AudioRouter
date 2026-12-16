@@ -5,8 +5,13 @@ namespace AudioRouter.Infrastructure.Windows.CoreAudio;
 
 public static class AudioDeviceMapper
 {
-    public static AudioDevice ToDomain(MMDevice device)
+    public static AudioOutputDevice OutputToDomain(MMDevice device)
     {
-        return new AudioDevice(device.ID, device.FriendlyName, AudioDeviceStateFactory.Create(device.State));
+        return new AudioOutputDevice(device.ID, device.FriendlyName, AudioDeviceStateFactory.Create(device.State));
+    }
+
+    public static AudioInputDevice InputToDomain(MMDevice device)
+    {
+        return new AudioInputDevice(device.ID, device.FriendlyName, AudioDeviceStateFactory.Create(device.State));
     }
 }

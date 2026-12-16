@@ -4,5 +4,6 @@ namespace AudioRouter.Core.Application.Interfaces;
 
 public interface IAudioDeviceProvider
 {
-    IObservable<IReadOnlyList<AudioDevice>> ObserveOutputDevices();
+    IObservable<IReadOnlyList<AudioOutputDevice>> ObserveOutputDevices();
+    IObservable<IReadOnlyList<AudioInputDevice>> ObserveInputDevices();
 }
