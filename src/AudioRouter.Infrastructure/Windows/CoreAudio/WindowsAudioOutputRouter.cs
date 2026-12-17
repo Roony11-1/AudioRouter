@@ -251,6 +251,41 @@ public sealed class WindowsAudioOutputRouter(MMDeviceEnumerator enumerator) : IA
         }
     }
 
+    public float? GetInputDeviceVolume(string inputDeviceId)
+    {
+        if (string.IsNullOrWhiteSpace(inputDeviceId)) return null;
+
+        try
+        {
+            using var device = FindDevice(inputDeviceId, DataFlow.Capture);
+            if (device is null) return null;
+
+            return device.AudioEndpointVolume.MasterVolumeLevelScalar;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public bool SetInputDeviceVolume(string inputDeviceId, float volume)
+    {
+        if (string.IsNullOrWhiteSpace(inputDeviceId)) return false;
+
+        try
+        {
+            using var device = FindDevice(inputDeviceId, DataFlow.Capture);
+            if (device is null) return false;
+
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(volume, 0f, 1f);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Cambia el volumen relativo de todas las sesiones del proceso. Si el
     /// proceso está enrutado, la sesión origen se mantiene atenuada con el
@@ -333,11 +368,11 @@ public sealed class WindowsAudioOutputRouter(MMDeviceEnumerator enumerator) : IA
 
     #region Device/session lookup
 
-    private MMDevice? FindDevice(string deviceId)
+    private MMDevice? FindDevice(string deviceId, DataFlow flow = DataFlow.Render)
     {
         try
         {
-            using var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            using var devices = _enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active);
             for (var i = 0; i < devices.Count; i++)
             {
                 MMDevice? device = null;

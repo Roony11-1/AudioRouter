@@ -81,8 +81,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ProcessItemViewModel? DraggingProcess
     {
         get => _draggingProcess;
-        set => SetProperty(ref _draggingProcess, value);
+        set
+        {
+            if (SetProperty(ref _draggingProcess, value))
+                OnPropertyChanged(nameof(IsDragging));
+        }
     }
+
+    public bool IsDragging => _draggingProcess is not null;
 
     /// <summary>Salida bajo el cursor durante el arrastre (o null).</summary>
     public OutputDeviceItemViewModel? DropTargetOutput
@@ -217,8 +223,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             active,
             static device => device.Id,
             static item => item.Id,
-            static (item, device) => item.Update(device),
-            static device => new InputDeviceItemViewModel(device));
+            UpdateInputDevice,
+            device => new InputDeviceItemViewModel(
+                device,
+                OnInputDeviceVolumeChanged,
+                _volumeController?.GetInputDeviceVolume(device.Id)));
 
         ReconcileCollection(
             UnavailableInputDevices,
@@ -229,6 +238,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             static device => new InputDeviceItemViewModel(device));
 
         RebuildGraph();
+    }
+
+    private void UpdateInputDevice(InputDeviceItemViewModel item, AudioInputDevice device)
+    {
+        var wasAvailable = item.IsAvailable;
+        item.Update(device);
+
+        if (device.State.IsAvaliable && (!wasAvailable || !item.HasVolume))
+        {
+            var volume = _volumeController?.GetInputDeviceVolume(device.Id);
+            if (volume is not null)
+                item.SetVolumeFromSource(volume.Value);
+        }
     }
 
     private void UpdateOutputDevice(OutputDeviceItemViewModel item, AudioOutputDevice device)
@@ -256,6 +278,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private void OnOutputDeviceVolumeChanged(string deviceId, float volume)
         => _volumeController?.SetOutputDeviceVolume(deviceId, volume);
+
+    private void OnInputDeviceVolumeChanged(string deviceId, float volume)
+        => _volumeController?.SetInputDeviceVolume(deviceId, volume);
 
     #region Graph derivation
 
@@ -405,15 +430,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             static acc => acc.Key,
             static item => item.Key,
             ApplyProcess,
-            static acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem));
+            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged));
 
         var inputById = InputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var outputById = OutputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var processByKey = Processes.ToDictionary(item => item.Key, StringComparer.Ordinal);
+        foreach (var item in InactiveProcesses)
+            processByKey[item.Key] = item;
 
         var connectionData = new List<ConnectionData>();
 
-        foreach (var acc in activeAccs)
+        // Se incluyen también los procesos agrupados (inactivos/expirados) para
+        // que al seleccionarlos se dibujen sus líneas desde/hacia los dispositivos.
+        foreach (var acc in activeAccs.Concat(inactiveAccs))
         {
             if (!processByKey.TryGetValue(acc.Key, out var process)) continue;
 

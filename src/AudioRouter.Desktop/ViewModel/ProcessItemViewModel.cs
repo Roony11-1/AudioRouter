@@ -13,7 +13,8 @@ public sealed class ProcessItemViewModel(
     int processId,
     string processName,
     bool isSystem,
-    Action<ProcessItemViewModel, float>? volumeChanged = null) : ViewModelBase
+    Action<ProcessItemViewModel, float>? volumeChanged = null,
+    Action<ProcessItemViewModel, bool>? muteChanged = null) : ViewModelBase
 {
     /// <summary>Sesión de este proceso en un dispositivo concreto.</summary>
     public sealed record SessionOnDevice(
@@ -24,8 +25,10 @@ public sealed class ProcessItemViewModel(
         bool IsOutput);
 
     private readonly Action<ProcessItemViewModel, float>? _volumeChanged = volumeChanged;
+    private readonly Action<ProcessItemViewModel, bool>? _muteChanged = muteChanged;
     private AudioSessionState? _state;
     private float _volume;
+    private bool _isMuted;
     private IReadOnlyList<string> _inputDeviceIds = [];
     private IReadOnlyList<string> _outputDeviceIds = [];
     private IReadOnlyList<SessionOnDevice> _inputSessions = [];
@@ -60,10 +63,12 @@ public sealed class ProcessItemViewModel(
     public bool IsAvailable => State?.IsAvaliable ?? false;
 
     /// <summary>
-    /// Solo las sesiones disponibles de procesos reales pueden arrastrarse y
-    /// enrutarse; el resto es informativo.
+    /// Los procesos reales con sesión activa o inactiva pueden arrastrarse y
+    /// enrutarse (una app en pausa sigue siendo controlable); las expiradas y
+    /// las de sistema son solo informativas.
     /// </summary>
-    public bool CanRoute => IsAvailable && !IsSystem && ProcessId > 0;
+    public bool CanRoute => !IsSystem && ProcessId > 0
+        && State is AudioSessionState.Active or AudioSessionState.Inactive;
 
     public float Volume
     {
@@ -76,22 +81,43 @@ public sealed class ProcessItemViewModel(
     }
 
     /// <summary>
-    /// Volumen relativo del proceso (0-100), editable desde la tarjeta. Es
-    /// independiente del volumen maestro del dispositivo de salida.
+    /// Posición perceptual del slider (0-100, escala logarítmica -60..0 dB)
+    /// correspondiente al volumen relativo del proceso. Es independiente del
+    /// volumen maestro del dispositivo de salida.
     /// </summary>
     public double VolumePercent
     {
-        get => Math.Clamp(Volume, 0f, 1f) * 100d;
+        get => VolumeScale.ToPercent(Volume);
         set
         {
-            var next = (float)Math.Clamp(value / 100d, 0d, 1d);
-            if (Math.Abs(next - _volume) < 0.0005f) return;
+            var next = VolumeScale.ToAmplitude(value);
+            if (Math.Abs(next - _volume) < 0.00001f) return;
 
             _volume = next;
             OnPropertyChanged(nameof(Volume));
             OnPropertyChanged(nameof(VolumePercent));
             _volumeChanged?.Invoke(this, next);
         }
+    }
+
+    /// <summary>Silenciado de todas las sesiones del proceso.</summary>
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set
+        {
+            if (_isMuted == value) return;
+            _isMuted = value;
+            OnPropertyChanged();
+            _muteChanged?.Invoke(this, value);
+        }
+    }
+
+    public void SetMuteFromSource(bool muted)
+    {
+        if (_isMuted == muted) return;
+        _isMuted = muted;
+        OnPropertyChanged(nameof(IsMuted));
     }
 
     public IReadOnlyList<string> InputDeviceIds

@@ -6,25 +6,47 @@ namespace AudioRouter.Desktop.ViewModel;
 /// Ítem de dispositivo para la vista (entrada o salida). Se reutiliza entre
 /// snapshots por <see cref="Id"/> para que los contenedores visuales y las
 /// líneas del canvas no parpadeen en cada emisión.
+///
+/// Entradas y salidas comparten la misma lógica: estado disponible, conteo de
+/// sesiones y volumen maestro del endpoint.
 /// </summary>
 public abstract class AudioDeviceItemViewModel : ViewModelBase
 {
+    private readonly Action<string, float>? _volumeChanged;
+    private readonly Action<string, bool>? _muteChanged;
     private string _friendlyName;
     private AudioDeviceState _state;
     private IReadOnlyList<AudioSession> _sessions;
     private bool _isSelected;
     private bool _isDropTarget;
+    private float _volume;
+    private bool _hasVolume;
+    private bool _isMuted;
 
     protected AudioDeviceItemViewModel(
         string id,
         string friendlyName,
         AudioDeviceState state,
-        IReadOnlyList<AudioSession> sessions)
+        IReadOnlyList<AudioSession> sessions,
+        Action<string, float>? volumeChanged = null,
+        float? initialVolume = null,
+        bool supportsVolume = false,
+        Action<string, bool>? muteChanged = null,
+        bool? initialMute = null)
     {
         Id = id;
         _friendlyName = friendlyName;
         _state = state;
         _sessions = sessions;
+        _volumeChanged = volumeChanged;
+        _muteChanged = muteChanged;
+        SupportsVolume = supportsVolume;
+
+        if (initialVolume is not null)
+            SetVolumeFromSource(initialVolume.Value);
+
+        if (initialMute is not null)
+            SetMuteFromSource(initialMute.Value);
     }
 
     public string Id { get; }
@@ -47,8 +69,51 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
 
     public bool IsAvailable => State.IsAvaliable;
 
-    /// <summary>Solo los dispositivos de salida exponen volumen maestro.</summary>
-    public virtual bool SupportsVolume => false;
+    /// <summary>Entradas y salidas exponen volumen maestro del endpoint.</summary>
+    public bool SupportsVolume { get; }
+
+    public bool HasVolume => _hasVolume;
+
+    public float Volume
+    {
+        get => _volume;
+        private set
+        {
+            if (SetProperty(ref _volume, value))
+                OnPropertyChanged(nameof(VolumePercent));
+        }
+    }
+
+    /// <summary>
+    /// Posición perceptual del slider (0-100, escala logarítmica -60..0 dB)
+    /// correspondiente al volumen maestro del endpoint.
+    /// </summary>
+    public double VolumePercent
+    {
+        get => VolumeScale.ToPercent(Volume);
+        set
+        {
+            var next = VolumeScale.ToAmplitude(value);
+            if (Math.Abs(next - _volume) < 0.00001f) return;
+
+            _hasVolume = true;
+            Volume = next;
+            _volumeChanged?.Invoke(Id, next);
+        }
+    }
+
+    /// <summary>Silenciado maestro del endpoint.</summary>
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set
+        {
+            if (_isMuted == value) return;
+            _isMuted = value;
+            OnPropertyChanged();
+            _muteChanged?.Invoke(Id, value);
+        }
+    }
 
     public IReadOnlyList<AudioSession> Sessions
     {
@@ -62,10 +127,6 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
 
     public int SessionsCount => Sessions.Count;
 
-    /// <summary>
-    /// Preparado para la futura interacción de enrutamiento (p. ej. marcar el
-    /// dispositivo de salida destino desde la UI).
-    /// </summary>
     public bool IsSelected
     {
         get => _isSelected;
@@ -77,6 +138,19 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
     {
         get => _isDropTarget;
         set => SetProperty(ref _isDropTarget, value);
+    }
+
+    public void SetVolumeFromSource(float volume)
+    {
+        _hasVolume = true;
+        Volume = Math.Clamp(volume, 0f, 1f);
+    }
+
+    public void SetMuteFromSource(bool muted)
+    {
+        if (_isMuted == muted) return;
+        _isMuted = muted;
+        OnPropertyChanged(nameof(IsMuted));
     }
 
     protected void UpdateCore(

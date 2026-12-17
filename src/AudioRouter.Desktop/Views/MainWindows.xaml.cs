@@ -1,9 +1,11 @@
 using System.Collections.Specialized;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -15,14 +17,15 @@ public partial class MainWindow : Window
 {
     private const string ProcessDataFormat = "AudioRouter.ProcessKey";
 
-    private static readonly Brush InputConnectionBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x8A, 0x9B, 0xB3)));
-    private static readonly Brush OutputConnectionBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)));
+    private static readonly Brush InputConnectionBrush = FrozenGradient("#38BDF8", "#818CF8");
+    private static readonly Brush OutputConnectionBrush = FrozenGradient("#A78BFA", "#34D399");
 
     private bool _redrawPending;
     private string? _lastSignature;
     private MainViewModel? _viewModel;
 
     private ProcessItemViewModel? _mouseDownProcess;
+    private ItemsControl? _dragSourceControl;
     private Point _dragStartPoint;
     private bool _isDragging;
 
@@ -30,6 +33,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        SourceInitialized += OnSourceInitialized;
         DataContextChanged += OnDataContextChanged;
         LayoutUpdated += OnLayoutUpdated;
         InputScrollViewer.ScrollChanged += OnScrollChanged;
@@ -37,6 +41,7 @@ public partial class MainWindow : Window
         OutputScrollViewer.ScrollChanged += OnScrollChanged;
 
         ProcessesControl.PreviewMouseLeftButtonDown += OnProcessMouseDown;
+        InactiveProcessesControl.PreviewMouseLeftButtonDown += OnProcessMouseDown;
         PreviewMouseMove += OnWindowPreviewMouseMove;
 
         OutputDevicesControl.DragEnter += OnOutputDragOver;
@@ -45,11 +50,54 @@ public partial class MainWindow : Window
         OutputDevicesControl.Drop += OnOutputDrop;
     }
 
-    private static Brush Frozen(SolidColorBrush brush)
+    private static Brush FrozenGradient(string from, string to)
     {
+        var brush = new LinearGradientBrush(
+            (Color)ColorConverter.ConvertFromString(from),
+            (Color)ColorConverter.ConvertFromString(to),
+            0);
         brush.Freeze();
         return brush;
     }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        // Esquinas redondeadas y marco oscuro nativo en Windows 11.
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            const int DwmwaUseImmersiveDarkMode = 20;
+            const int DwmwaWindowCornerPreference = 33;
+            var dark = 1;
+            var round = 2;
+            _ = DwmSetWindowAttribute(handle, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+            _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref round, sizeof(int));
+        }
+        catch
+        {
+            // En versiones antiguas de Windows el atributo no existe.
+        }
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+        => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object sender, RoutedEventArgs e)
+        => WindowState = WindowState == WindowState.Maximized
+            ? WindowState.Normal
+            : WindowState.Maximized;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e)
+        => Close();
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(
+        IntPtr hwnd,
+        int attribute,
+        ref int attributeValue,
+        int attributeSize);
 
     #region Drag and drop
 
@@ -79,6 +127,7 @@ public partial class MainWindow : Window
         if (item.CanRoute && !IsInsideSlider(e.OriginalSource))
         {
             _mouseDownProcess = item;
+            _dragSourceControl = sender as ItemsControl;
             _dragStartPoint = e.GetPosition(this);
         }
     }
@@ -114,7 +163,7 @@ public partial class MainWindow : Window
         try
         {
             var data = new DataObject(ProcessDataFormat, process.Key);
-            DragDrop.DoDragDrop(ProcessesControl, data, DragDropEffects.Move);
+            DragDrop.DoDragDrop((UIElement?)_dragSourceControl ?? ProcessesControl, data, DragDropEffects.Move);
         }
         catch
         {
@@ -126,6 +175,7 @@ public partial class MainWindow : Window
             _viewModel.DropTargetOutput = null;
             _isDragging = false;
             _mouseDownProcess = null;
+            _dragSourceControl = null;
             ScheduleRedraw();
         }
     }
@@ -157,7 +207,8 @@ public partial class MainWindow : Window
 
         if (_viewModel is not null && output?.IsAvailable == true && processKey is not null)
         {
-            var process = _viewModel.Processes.FirstOrDefault(p => p.Key == processKey);
+            var process = _viewModel.Processes.FirstOrDefault(p => p.Key == processKey)
+                ?? _viewModel.InactiveProcesses.FirstOrDefault(p => p.Key == processKey);
             if (process is not null)
                 _viewModel.AssignOutput(process, output);
         }
@@ -249,20 +300,24 @@ public partial class MainWindow : Window
                 .Append(end.Value.Y.ToString("F1", CultureInfo.InvariantCulture)).Append(';');
         }
 
-        // Solo las sesiones disponibles dibujan líneas: las inactivas son
-        // únicamente informativas (sin volumen, chips ni conexiones).
-        if (activeProcess is not null && activeProcess.IsAvailable)
+        // Se dibujan las líneas del proceso seleccionado/arrastrado, esté en la
+        // lista principal o en el grupo de procesos ocultos (expander abierto).
+        if (activeProcess is not null)
         {
+            var processControl = _viewModel.Processes.Contains(activeProcess)
+                ? ProcessesControl
+                : InactiveProcessesControl;
+
             foreach (var connection in _viewModel.Connections)
             {
                 if (connection.ProcessKey != activeProcess.Key) continue;
 
                 if (connection.IsOutput)
-                    TryAddSegment(connection, ProcessesControl, connection.SourceItem,
+                    TryAddSegment(connection, processControl, connection.SourceItem,
                         OutputDevicesControl, connection.TargetItem, isPreview: false);
                 else
                     TryAddSegment(connection, InputDevicesControl, connection.SourceItem,
-                        ProcessesControl, connection.TargetItem, isPreview: false);
+                        processControl, connection.TargetItem, isPreview: false);
             }
 
             // Línea punteada hacia el destino bajo el cursor durante el arrastre.
@@ -275,7 +330,7 @@ public partial class MainWindow : Window
 
                 if (!alreadyDrawn)
                 {
-                    TryAddSegment(null, ProcessesControl, activeProcess,
+                    TryAddSegment(null, processControl, activeProcess,
                         OutputDevicesControl, dropTarget, isPreview: true);
                 }
             }
@@ -298,12 +353,12 @@ public partial class MainWindow : Window
             var path = new Path
             {
                 Stroke = brush,
-                StrokeThickness = isPreview ? 2 : isOutputSide
-                    ? (connection!.IsActive ? 2.2 : 1.4)
-                    : (connection!.IsActive ? 1.8 : 1.2),
-                Opacity = isPreview ? 0.85 : isOutputSide
-                    ? (connection!.IsActive ? 0.75 : 0.35)
-                    : (connection!.IsActive ? 0.6 : 0.3),
+                StrokeThickness = isPreview ? 2.2 : isOutputSide
+                    ? (connection!.IsActive ? 2.4 : 1.4)
+                    : (connection!.IsActive ? 2.0 : 1.2),
+                Opacity = isPreview ? 0.95 : isOutputSide
+                    ? (connection!.IsActive ? 0.9 : 0.35)
+                    : (connection!.IsActive ? 0.75 : 0.3),
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeDashArray = isPreview ? new DoubleCollection { 4, 3 } : null,
