@@ -1,24 +1,57 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Reactive.Linq;
+using AudioRouter.Core.Application.Interfaces;
 using AudioRouter.Core.Application.UseCases;
 using AudioRouter.Core.Domain.Models;
 
 namespace AudioRouter.Desktop.ViewModel;
 
-public sealed class MainViewModel : IDisposable
+public sealed class MainViewModel : ViewModelBase, IDisposable
 {
     private readonly IDisposable _outputSubscription;
     private readonly IDisposable _inputSubscription;
+    private readonly RouteProcessOutput? _routeOutput;
+    private readonly IAudioVolumeController? _volumeController;
 
-    public ObservableCollection<AudioOutputDevice> OutputDevices { get; } = [];
+    // Ruta deseada por proceso (overlay optimista): con loopback en vivo la
+    // sesión sigue enumerada en su dispositivo original (con volumen ínfimo),
+    // así que se muestran el destino y el volumen previos al enrutado.
+    private readonly Dictionary<string, (string Id, string Name, float Volume)> _desiredRoutes = new(StringComparer.Ordinal);
 
-    public ObservableCollection<AudioInputDevice> InputDevices { get; } = [];
+    private ProcessItemViewModel? _selectedProcess;
+    private ProcessItemViewModel? _draggingProcess;
+    private OutputDeviceItemViewModel? _dropTargetOutput;
+    private string? _routeStatusMessage;
+
+    public ObservableCollection<InputDeviceItemViewModel> InputDevices { get; } = [];
+
+    /// <summary>Entradas desconectadas/deshabilitadas, agrupadas aparte.</summary>
+    public ObservableCollection<InputDeviceItemViewModel> UnavailableInputDevices { get; } = [];
+
+    public ObservableCollection<OutputDeviceItemViewModel> OutputDevices { get; } = [];
+
+    /// <summary>Salidas desconectadas/deshabilitadas, agrupadas aparte.</summary>
+    public ObservableCollection<OutputDeviceItemViewModel> UnavailableOutputDevices { get; } = [];
+
+    /// <summary>Nodos centrales del grafo, derivados de las sesiones de ambos lados.</summary>
+    public ObservableCollection<ProcessItemViewModel> Processes { get; } = [];
+
+    /// <summary>Procesos inactivos/expirados, agrupados aparte de los activos.</summary>
+    public ObservableCollection<ProcessItemViewModel> InactiveProcesses { get; } = [];
+
+    /// <summary>Líneas entrada→proceso y proceso→salida que dibuja la vista.</summary>
+    public ObservableCollection<RoutingConnection> Connections { get; } = [];
 
     public MainViewModel(
         GetOutputDevices getOutputDevices,
-        GetInputDevices getInputDevices)
+        GetInputDevices getInputDevices,
+        RouteProcessOutput? routeOutput = null,
+        IAudioVolumeController? volumeController = null)
     {
+        _routeOutput = routeOutput;
+        _volumeController = volumeController;
+
         _outputSubscription = getOutputDevices
             .Execute()
             .ObserveOnDispatcher()
@@ -30,21 +63,469 @@ public sealed class MainViewModel : IDisposable
             .Subscribe(ReplaceInputDevices, ex => Debug.WriteLine(ex));
     }
 
+    /// <summary>Proceso seleccionado: solo sus líneas se dibujan en la vista.</summary>
+    public ProcessItemViewModel? SelectedProcess
+    {
+        get => _selectedProcess;
+        set
+        {
+            if (ReferenceEquals(_selectedProcess, value)) return;
+            if (_selectedProcess is not null) _selectedProcess.IsSelected = false;
+            _selectedProcess = value;
+            if (value is not null) value.IsSelected = true;
+            OnPropertyChanged(nameof(SelectedProcess));
+        }
+    }
+
+    /// <summary>Proceso en arrastre ahora mismo (o null).</summary>
+    public ProcessItemViewModel? DraggingProcess
+    {
+        get => _draggingProcess;
+        set => SetProperty(ref _draggingProcess, value);
+    }
+
+    /// <summary>Salida bajo el cursor durante el arrastre (o null).</summary>
+    public OutputDeviceItemViewModel? DropTargetOutput
+    {
+        get => _dropTargetOutput;
+        set
+        {
+            if (ReferenceEquals(_dropTargetOutput, value)) return;
+            if (_dropTargetOutput is not null) _dropTargetOutput.IsDropTarget = false;
+            _dropTargetOutput = value;
+            if (value is not null) value.IsDropTarget = true;
+            OnPropertyChanged(nameof(DropTargetOutput));
+        }
+    }
+
+    public string? RouteStatusMessage
+    {
+        get => _routeStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _routeStatusMessage, value))
+                OnPropertyChanged(nameof(HasRouteStatus));
+        }
+    }
+
+    public bool HasRouteStatus => !string.IsNullOrWhiteSpace(_routeStatusMessage);
+
+    /// <summary>
+    /// Enruta el proceso al dispositivo de salida destino (drag &amp; drop).
+    /// Actualización optimista con overlay; si falla, se revierte.
+    /// </summary>
+    public async void AssignOutput(ProcessItemViewModel process, OutputDeviceItemViewModel target)
+    {
+        if (process is null || target is null || !target.IsAvailable) return;
+
+        if (!process.CanRoute)
+        {
+            RouteStatusMessage = $"Only available, non-system processes can be rerouted.";
+            return;
+        }
+
+        var alreadyThere = process.OutputDeviceIds.Contains(target.Id)
+            && !_desiredRoutes.ContainsKey(process.Key);
+        if (alreadyThere)
+        {
+            RouteStatusMessage = $"{process.ProcessName} is already playing on {target.FriendlyName}.";
+            return;
+        }
+
+        _desiredRoutes[process.Key] = (target.Id, target.FriendlyName, process.Volume);
+        process.IsRouting = true;
+        process.RoutingTargetName = target.FriendlyName;
+        RouteStatusMessage = $"Routing {process.ProcessName} → {target.FriendlyName}…";
+        RebuildGraph();
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var result = _routeOutput is null
+                ? RouteResult.Fail("Routing is not available.")
+                : await _routeOutput.ExecuteAsync(process.ProcessId, target.Id, timeout.Token).ConfigureAwait(true);
+
+            if (result.Success)
+            {
+                // Si el snapshot ya lo sitúa allí, el overlay sobra.
+                if (process.ActualOutputDeviceIds.Contains(target.Id))
+                    _desiredRoutes.Remove(process.Key);
+
+                RouteStatusMessage = result.IsLoopbackRoute
+                    ? $"{process.ProcessName} now plays on {target.FriendlyName} (live route)."
+                    : $"{process.ProcessName} now plays on {target.FriendlyName}.";
+            }
+            else
+            {
+                _desiredRoutes.Remove(process.Key);
+                RouteStatusMessage = $"Could not route {process.ProcessName}: {result.ErrorMessage}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _desiredRoutes.Remove(process.Key);
+            RouteStatusMessage = $"Could not route {process.ProcessName}: {ex.Message}";
+        }
+        finally
+        {
+            process.IsRouting = false;
+            process.RoutingTargetName = null;
+            RebuildGraph();
+        }
+    }
+
     private void ReplaceOutputDevices(IReadOnlyList<AudioOutputDevice> devices)
     {
-        OutputDevices.Clear();
-        foreach (var device in NormalizeDevices(devices,
-            static (id, name, state, sessions) => new AudioOutputDevice(id, name, state, sessions)))
-            OutputDevices.Add(device);
+        var normalized = NormalizeDevices(devices,
+            static (id, name, state, sessions) => new AudioOutputDevice(id, name, state, sessions));
+
+        var active = normalized.Where(static d => d.State.IsAvaliable).ToList();
+        var unavailable = normalized.Where(static d => !d.State.IsAvaliable).ToList();
+
+        ReconcileCollection(
+            OutputDevices,
+            active,
+            static device => device.Id,
+            static item => item.Id,
+            UpdateOutputDevice,
+            device => new OutputDeviceItemViewModel(
+                device,
+                OnOutputDeviceVolumeChanged,
+                _volumeController?.GetOutputDeviceVolume(device.Id)));
+
+        ReconcileCollection(
+            UnavailableOutputDevices,
+            unavailable,
+            static device => device.Id,
+            static item => item.Id,
+            static (item, device) => item.Update(device),
+            static device => new OutputDeviceItemViewModel(device));
+
+        RebuildGraph();
     }
 
     private void ReplaceInputDevices(IReadOnlyList<AudioInputDevice> devices)
     {
-        InputDevices.Clear();
-        foreach (var device in NormalizeDevices(devices,
-            static (id, name, state, sessions) => new AudioInputDevice(id, name, state, sessions)))
-            InputDevices.Add(device);
+        var normalized = NormalizeDevices(devices,
+            static (id, name, state, sessions) => new AudioInputDevice(id, name, state, sessions));
+
+        var active = normalized.Where(static d => d.State.IsAvaliable).ToList();
+        var unavailable = normalized.Where(static d => !d.State.IsAvaliable).ToList();
+
+        ReconcileCollection(
+            InputDevices,
+            active,
+            static device => device.Id,
+            static item => item.Id,
+            static (item, device) => item.Update(device),
+            static device => new InputDeviceItemViewModel(device));
+
+        ReconcileCollection(
+            UnavailableInputDevices,
+            unavailable,
+            static device => device.Id,
+            static item => item.Id,
+            static (item, device) => item.Update(device),
+            static device => new InputDeviceItemViewModel(device));
+
+        RebuildGraph();
     }
+
+    private void UpdateOutputDevice(OutputDeviceItemViewModel item, AudioOutputDevice device)
+    {
+        var wasAvailable = item.IsAvailable;
+        item.Update(device);
+
+        if (device.State.IsAvaliable && (!wasAvailable || !item.HasVolume))
+        {
+            var volume = _volumeController?.GetOutputDeviceVolume(device.Id);
+            if (volume is not null)
+                item.SetVolumeFromSource(volume.Value);
+        }
+    }
+
+    private void OnProcessVolumeChanged(ProcessItemViewModel process, float volume)
+    {
+        // Mantener sincronizado el overlay para que el snapshot (que trae el
+        // volumen atenuado de la sesión origen) no devuelva la barra a 0 %.
+        if (_desiredRoutes.TryGetValue(process.Key, out var desired))
+            _desiredRoutes[process.Key] = (desired.Id, desired.Name, volume);
+
+        _volumeController?.SetProcessVolume(process.ProcessId, volume);
+    }
+
+    private void OnOutputDeviceVolumeChanged(string deviceId, float volume)
+        => _volumeController?.SetOutputDeviceVolume(deviceId, volume);
+
+    #region Graph derivation
+
+    private sealed class ProcessAccumulator(int processId, string processName, bool isSystem)
+    {
+        public int ProcessId { get; } = processId;
+        public string ProcessName { get; } = processName;
+        public bool IsSystem { get; } = isSystem;
+        public string Key => $"{ProcessId}|{(IsSystem ? 1 : 0)}|{ProcessName}";
+
+        public AudioSession? Representative { get; set; }
+
+        public Dictionary<string, ProcessItemViewModel.SessionOnDevice> InputSessionsByDevice { get; } =
+            new(StringComparer.Ordinal);
+
+        public Dictionary<string, ProcessItemViewModel.SessionOnDevice> OutputSessionsByDevice { get; } =
+            new(StringComparer.Ordinal);
+
+        public IReadOnlyList<string> ActualOutputIds { get; set; } = [];
+    }
+
+    private sealed record ConnectionData(
+        string Key,
+        RoutingConnectionKind Kind,
+        object SourceItem,
+        object TargetItem,
+        string ProcessKey,
+        string DeviceId,
+        bool IsActive);
+
+    /// <summary>
+    /// Recalcula procesos y conexiones desde las sesiones actuales de las
+    /// columnas de entrada y salida. Las sesiones de un mismo proceso en
+    /// distintos dispositivos producen un único nodo central con una línea por
+    /// dispositivo asociado.
+    /// </summary>
+    private void RebuildGraph()
+    {
+        var accumulators = new Dictionary<string, ProcessAccumulator>(StringComparer.Ordinal);
+
+        ProcessAccumulator GetAccumulator(AudioSession session)
+        {
+            var key = $"{session.ProcessId}|{(session.IsSystem ? 1 : 0)}|{session.ProcessName}";
+            if (!accumulators.TryGetValue(key, out var acc))
+            {
+                acc = new ProcessAccumulator(session.ProcessId, session.ProcessName, session.IsSystem);
+                accumulators[key] = acc;
+            }
+
+            if (acc.Representative is null
+                || SessionStateRank(session.State) < SessionStateRank(acc.Representative.State))
+            {
+                acc.Representative = session;
+            }
+
+            return acc;
+        }
+
+        foreach (var device in InputDevices)
+        {
+            foreach (var session in device.Sessions)
+            {
+                // La reproducción del propio engine de rutas no es un proceso
+                // más a mostrar (es nuestro pipeline de loopback).
+                if (session is null || session.ProcessId == Environment.ProcessId) continue;
+                var acc = GetAccumulator(session);
+                acc.InputSessionsByDevice[device.Id] =
+                    new ProcessItemViewModel.SessionOnDevice(
+                        device.Id, device.FriendlyName, session.State, session.Volume, IsOutput: false);
+            }
+        }
+
+        foreach (var device in OutputDevices)
+        {
+            foreach (var session in device.Sessions)
+            {
+                if (session is null || session.ProcessId == Environment.ProcessId) continue;
+                var acc = GetAccumulator(session);
+                acc.OutputSessionsByDevice[device.Id] =
+                    new ProcessItemViewModel.SessionOnDevice(
+                        device.Id, device.FriendlyName, session.State, session.Volume, IsOutput: true);
+            }
+        }
+
+        // Rutas deseadas de procesos que ya no existen: se descartan.
+        foreach (var key in _desiredRoutes.Keys.ToArray())
+        {
+            if (!accumulators.ContainsKey(key))
+                _desiredRoutes.Remove(key);
+        }
+
+        foreach (var acc in accumulators.Values)
+        {
+            acc.ActualOutputIds = [.. acc.OutputSessionsByDevice.Keys];
+
+            if (_desiredRoutes.TryGetValue(acc.Key, out var desired) && acc.Representative is not null)
+            {
+                // La sesión real está atenuada al mínimo por el engine; la UI
+                // conserva el volumen que el usuario tenía antes de enrutar.
+                acc.Representative = new AudioSession(
+                    acc.Representative.ProcessName,
+                    acc.Representative.ProcessId,
+                    acc.Representative.State,
+                    desired.Volume,
+                    acc.Representative.IsSystem);
+
+                acc.OutputSessionsByDevice.Clear();
+                acc.OutputSessionsByDevice[desired.Id] = new ProcessItemViewModel.SessionOnDevice(
+                    desired.Id, desired.Name, acc.Representative.State, desired.Volume, IsOutput: true);
+            }
+        }
+
+        // Los activos siempre van arriba y ordenados por nombre; los inactivos
+        // o expirados se agrupan aparte para que no hagan ruido en la lista.
+        var ordered = accumulators.Values
+            .OrderBy(acc => acc.ProcessName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(acc => acc.ProcessId)
+            .ToList();
+
+        var activeAccs = ordered
+            .Where(static acc => acc.Representative?.State.IsAvaliable == true)
+            .ToList();
+        var inactiveAccs = ordered
+            .Where(static acc => acc.Representative?.State.IsAvaliable != true)
+            .ToList();
+
+        void ApplyProcess(ProcessItemViewModel item, ProcessAccumulator acc)
+            => item.Update(
+                acc.Representative!,
+                [.. acc.InputSessionsByDevice.Keys],
+                [.. acc.OutputSessionsByDevice.Keys],
+                [.. acc.InputSessionsByDevice.Values],
+                [.. acc.OutputSessionsByDevice.Values],
+                acc.ActualOutputIds);
+
+        ReconcileCollection(
+            Processes,
+            activeAccs,
+            static acc => acc.Key,
+            static item => item.Key,
+            ApplyProcess,
+            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged));
+
+        ReconcileCollection(
+            InactiveProcesses,
+            inactiveAccs,
+            static acc => acc.Key,
+            static item => item.Key,
+            ApplyProcess,
+            static acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem));
+
+        var inputById = InputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var outputById = OutputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var processByKey = Processes.ToDictionary(item => item.Key, StringComparer.Ordinal);
+
+        var connectionData = new List<ConnectionData>();
+
+        foreach (var acc in activeAccs)
+        {
+            if (!processByKey.TryGetValue(acc.Key, out var process)) continue;
+
+            foreach (var (deviceId, sessionOnDevice) in acc.InputSessionsByDevice)
+            {
+                if (!inputById.TryGetValue(deviceId, out var input)) continue;
+                connectionData.Add(new ConnectionData(
+                    $"in|{deviceId}|{acc.Key}",
+                    RoutingConnectionKind.InputToProcess,
+                    input,
+                    process,
+                    acc.Key,
+                    deviceId,
+                    sessionOnDevice.State is AudioSessionState.Active));
+            }
+
+            foreach (var (deviceId, sessionOnDevice) in acc.OutputSessionsByDevice)
+            {
+                if (!outputById.TryGetValue(deviceId, out var output)) continue;
+                connectionData.Add(new ConnectionData(
+                    $"out|{acc.Key}|{deviceId}",
+                    RoutingConnectionKind.ProcessToOutput,
+                    process,
+                    output,
+                    acc.Key,
+                    deviceId,
+                    sessionOnDevice.State is AudioSessionState.Active));
+            }
+        }
+
+        ReconcileCollection(
+            Connections,
+            connectionData,
+            static data => data.Key,
+            static item => item.Key,
+            static (item, data) => item.UpdateEndpoints(data.SourceItem, data.TargetItem, data.IsActive),
+            static data => new RoutingConnection(
+                data.Kind, data.Key, data.SourceItem, data.TargetItem, data.ProcessKey, data.DeviceId, data.IsActive));
+    }
+
+    /// <summary>
+    /// Sincroniza <paramref name="target"/> con <paramref name="source"/>
+    /// reutilizando los ítems existentes por clave (sin Clear+Add), para que
+    /// los contenedores visuales —y las líneas ancladas a ellos— se conserven
+    /// entre emisiones.
+    /// </summary>
+    private static void ReconcileCollection<TItem, TData>(
+        ObservableCollection<TItem> target,
+        IReadOnlyList<TData> source,
+        Func<TData, string> dataKey,
+        Func<TItem, string> itemKey,
+        Action<TItem, TData> update,
+        Func<TData, TItem> factory)
+        where TItem : class
+    {
+        if (source.Count == 0)
+        {
+            target.Clear();
+            return;
+        }
+
+        var existingByKey = new Dictionary<string, TItem>(StringComparer.Ordinal);
+        foreach (var item in target)
+        {
+            var key = itemKey(item);
+            if (!existingByKey.ContainsKey(key))
+                existingByKey[key] = item;
+        }
+
+        var desired = new List<TItem>(source.Count);
+        var desiredKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var data in source)
+        {
+            var key = dataKey(data);
+            if (!desiredKeys.Add(key)) continue;
+
+            if (existingByKey.TryGetValue(key, out var item))
+            {
+                update(item, data);
+                desired.Add(item);
+            }
+            else
+            {
+                var created = factory(data);
+                update(created, data);
+                desired.Add(created);
+            }
+        }
+
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(target[i]))
+                target.RemoveAt(i);
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var wanted = desired[i];
+            if (i < target.Count && ReferenceEquals(target[i], wanted)) continue;
+
+            var currentIndex = target.IndexOf(wanted);
+            if (currentIndex >= 0)
+                target.Move(currentIndex, i);
+            else
+                target.Insert(i, wanted);
+        }
+    }
+
+    #endregion
+
+    #region Normalization
 
     /// <summary>
     /// Garantiza que la vista nunca muestre duplicados: agrupa dispositivos por
@@ -187,9 +668,12 @@ public sealed class MainViewModel : IDisposable
         _ => 3
     };
 
+    #endregion
+
     public void Dispose()
     {
         _outputSubscription.Dispose();
         _inputSubscription.Dispose();
+        _routeOutput?.Dispose();
     }
 }

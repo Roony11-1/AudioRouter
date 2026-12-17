@@ -22,8 +22,11 @@ public partial class App : Application
         IAudioDeviceProvider provider = new NAudioDeviceProvider(enumerator);
         var getOutput = new GetOutputDevices(provider);
         var getInput = new GetInputDevices(provider);
-        _viewModel = new MainViewModel(getOutput, getInput);
+        var router = new WindowsAudioOutputRouter(enumerator);
+        var routeOutput = new RouteProcessOutput(router);
+        _viewModel = new MainViewModel(getOutput, getInput, routeOutput, router);
         _disposables.Add(_viewModel);
+        _disposables.Add(router);
 
         var window = new MainWindow
         {

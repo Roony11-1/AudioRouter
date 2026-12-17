@@ -1,11 +1,373 @@
+using System.Collections.Specialized;
+using System.Globalization;
+using System.Text;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using AudioRouter.Desktop.ViewModel;
 
 namespace AudioRouter.Desktop.Views;
 
 public partial class MainWindow : Window
 {
+    private const string ProcessDataFormat = "AudioRouter.ProcessKey";
+
+    private static readonly Brush InputConnectionBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x8A, 0x9B, 0xB3)));
+    private static readonly Brush OutputConnectionBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)));
+
+    private bool _redrawPending;
+    private string? _lastSignature;
+    private MainViewModel? _viewModel;
+
+    private ProcessItemViewModel? _mouseDownProcess;
+    private Point _dragStartPoint;
+    private bool _isDragging;
+
     public MainWindow()
     {
         InitializeComponent();
+
+        DataContextChanged += OnDataContextChanged;
+        LayoutUpdated += OnLayoutUpdated;
+        InputScrollViewer.ScrollChanged += OnScrollChanged;
+        ProcessesScrollViewer.ScrollChanged += OnScrollChanged;
+        OutputScrollViewer.ScrollChanged += OnScrollChanged;
+
+        ProcessesControl.PreviewMouseLeftButtonDown += OnProcessMouseDown;
+        PreviewMouseMove += OnWindowPreviewMouseMove;
+
+        OutputDevicesControl.DragEnter += OnOutputDragOver;
+        OutputDevicesControl.DragOver += OnOutputDragOver;
+        OutputDevicesControl.DragLeave += OnOutputDragLeave;
+        OutputDevicesControl.Drop += OnOutputDrop;
+    }
+
+    private static Brush Frozen(SolidColorBrush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
+    #region Drag and drop
+
+    private static T? FindItem<T>(object? source) where T : class
+    {
+        var current = source as DependencyObject;
+        while (current is not null)
+        {
+            if (current is FrameworkElement element && element.DataContext is T item)
+                return item;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private void OnProcessMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        var item = FindItem<ProcessItemViewModel>(e.OriginalSource);
+        if (item is null || _viewModel is null) return;
+
+        _viewModel.SelectedProcess = item;
+        ScheduleRedraw();
+
+        // El slider de volumen de la tarjeta consume el arrastre: no debe
+        // iniciar un drag & drop del proceso.
+        if (item.CanRoute && !IsInsideSlider(e.OriginalSource))
+        {
+            _mouseDownProcess = item;
+            _dragStartPoint = e.GetPosition(this);
+        }
+    }
+
+    private static bool IsInsideSlider(object? source)
+    {
+        var current = source as DependencyObject;
+        while (current is not null)
+        {
+            if (current is Slider) return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
+    private void OnWindowPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_mouseDownProcess is null || _isDragging || _viewModel is null) return;
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+
+        var position = e.GetPosition(this);
+        if (Math.Abs(position.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(position.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+
+        var process = _mouseDownProcess;
+        _isDragging = true;
+        _viewModel.DraggingProcess = process;
+        _viewModel.SelectedProcess = process;
+        ScheduleRedraw();
+
+        try
+        {
+            var data = new DataObject(ProcessDataFormat, process.Key);
+            DragDrop.DoDragDrop(ProcessesControl, data, DragDropEffects.Move);
+        }
+        catch
+        {
+            // Cancelación del arrastre: se limpia abajo igualmente.
+        }
+        finally
+        {
+            _viewModel.DraggingProcess = null;
+            _viewModel.DropTargetOutput = null;
+            _isDragging = false;
+            _mouseDownProcess = null;
+            ScheduleRedraw();
+        }
+    }
+
+    private void OnOutputDragOver(object sender, DragEventArgs e)
+    {
+        if (_viewModel is null) return;
+
+        var output = FindItem<OutputDeviceItemViewModel>(e.OriginalSource);
+        var canDrop = output?.IsAvailable == true && e.Data.GetDataPresent(ProcessDataFormat);
+
+        _viewModel.DropTargetOutput = canDrop ? output : null;
+        e.Effects = canDrop ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+        ScheduleRedraw();
+    }
+
+    private void OnOutputDragLeave(object sender, DragEventArgs e)
+    {
+        if (_viewModel is null) return;
+        _viewModel.DropTargetOutput = null;
+        ScheduleRedraw();
+    }
+
+    private void OnOutputDrop(object sender, DragEventArgs e)
+    {
+        var output = FindItem<OutputDeviceItemViewModel>(e.OriginalSource);
+        var processKey = e.Data.GetData(ProcessDataFormat) as string;
+
+        if (_viewModel is not null && output?.IsAvailable == true && processKey is not null)
+        {
+            var process = _viewModel.Processes.FirstOrDefault(p => p.Key == processKey);
+            if (process is not null)
+                _viewModel.AssignOutput(process, output);
+        }
+
+        if (_viewModel is not null)
+            _viewModel.DropTargetOutput = null;
+
+        e.Handled = true;
+        ScheduleRedraw();
+    }
+
+    #endregion
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_viewModel is not null)
+            _viewModel.Connections.CollectionChanged -= OnConnectionsChanged;
+
+        _viewModel = e.NewValue as MainViewModel;
+
+        if (_viewModel is not null)
+            _viewModel.Connections.CollectionChanged += OnConnectionsChanged;
+
+        ScheduleRedraw();
+    }
+
+    private void OnConnectionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => ScheduleRedraw();
+
+    private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
+        => ScheduleRedraw();
+
+    private void OnLayoutUpdated(object? sender, EventArgs e)
+        => ScheduleRedraw();
+
+    /// <summary>
+    /// Redibujo diferido y coalescido: las emisiones del ViewModel llegan en
+    /// ráfagas (~100 ms) y el layout puede no estar listo al instante.
+    /// El callback corre en prioridad Background, tras el pase de layout.
+    /// Solo se dibujan las líneas del proceso seleccionado/arrastrado.
+    /// </summary>
+    private void ScheduleRedraw()
+    {
+        if (_redrawPending) return;
+        _redrawPending = true;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _redrawPending = false;
+            RedrawConnections();
+        });
+    }
+
+    private void RedrawConnections()
+    {
+        if (_viewModel is null)
+        {
+            ConnectionsCanvas.Children.Clear();
+            _lastSignature = null;
+            return;
+        }
+
+        var activeProcess = _viewModel.DraggingProcess ?? _viewModel.SelectedProcess;
+
+        var segments = new List<(RoutingConnection? Connection, Point Start, Point End, bool IsPreview)>();
+        var signature = new StringBuilder();
+
+        void TryAddSegment(RoutingConnection? connection, ItemsControl sourceControl, object sourceItem,
+            ItemsControl targetControl, object targetItem, bool isPreview)
+        {
+            var sourceElement = FindContainer(sourceControl, sourceItem);
+            var targetElement = FindContainer(targetControl, targetItem);
+            if (sourceElement is null || targetElement is null) return;
+
+            var start = GetAnchorPoint(sourceElement, rightSide: true);
+            var end = GetAnchorPoint(targetElement, rightSide: false);
+            if (start is null || end is null) return;
+
+            // Si alguna tarjeta está fuera del viewport de su columna (scroll),
+            // su línea cruzaría toda la ventana: se oculta hasta que vuelve a verse.
+            if (!IsWithinCanvas(start.Value) || !IsWithinCanvas(end.Value)) return;
+
+            segments.Add((connection, start.Value, end.Value, isPreview));
+            signature.Append(connection?.Key ?? "preview")
+                .Append('@')
+                .Append(start.Value.X.ToString("F1", CultureInfo.InvariantCulture)).Append(',')
+                .Append(start.Value.Y.ToString("F1", CultureInfo.InvariantCulture)).Append('>')
+                .Append(end.Value.X.ToString("F1", CultureInfo.InvariantCulture)).Append(',')
+                .Append(end.Value.Y.ToString("F1", CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        // Solo las sesiones disponibles dibujan líneas: las inactivas son
+        // únicamente informativas (sin volumen, chips ni conexiones).
+        if (activeProcess is not null && activeProcess.IsAvailable)
+        {
+            foreach (var connection in _viewModel.Connections)
+            {
+                if (connection.ProcessKey != activeProcess.Key) continue;
+
+                if (connection.IsOutput)
+                    TryAddSegment(connection, ProcessesControl, connection.SourceItem,
+                        OutputDevicesControl, connection.TargetItem, isPreview: false);
+                else
+                    TryAddSegment(connection, InputDevicesControl, connection.SourceItem,
+                        ProcessesControl, connection.TargetItem, isPreview: false);
+            }
+
+            // Línea punteada hacia el destino bajo el cursor durante el arrastre.
+            var dropTarget = _viewModel.DropTargetOutput;
+            if (_viewModel.DraggingProcess is not null && dropTarget is not null)
+            {
+                var alreadyDrawn = segments.Any(s =>
+                    !s.IsPreview && s.Connection?.IsOutput == true
+                    && ReferenceEquals(s.Connection.TargetItem, dropTarget));
+
+                if (!alreadyDrawn)
+                {
+                    TryAddSegment(null, ProcessesControl, activeProcess,
+                        OutputDevicesControl, dropTarget, isPreview: true);
+                }
+            }
+        }
+
+        var newSignature = signature.ToString();
+
+        // Si nada ha cambiado no se toca el Canvas: redibujar dispararía otro
+        // pase de layout (LayoutUpdated) y entraría en bucle.
+        if (newSignature == _lastSignature) return;
+        _lastSignature = newSignature;
+
+        ConnectionsCanvas.Children.Clear();
+
+        foreach (var (connection, start, end, isPreview) in segments)
+        {
+            var isOutputSide = isPreview || connection?.IsOutput == true;
+            var brush = isOutputSide ? OutputConnectionBrush : InputConnectionBrush;
+
+            var path = new Path
+            {
+                Stroke = brush,
+                StrokeThickness = isPreview ? 2 : isOutputSide
+                    ? (connection!.IsActive ? 2.2 : 1.4)
+                    : (connection!.IsActive ? 1.8 : 1.2),
+                Opacity = isPreview ? 0.85 : isOutputSide
+                    ? (connection!.IsActive ? 0.75 : 0.35)
+                    : (connection!.IsActive ? 0.6 : 0.3),
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeDashArray = isPreview ? new DoubleCollection { 4, 3 } : null,
+                Data = CreateCurveGeometry(start, end),
+                IsHitTestVisible = false
+            };
+            ConnectionsCanvas.Children.Add(path);
+
+            AddEndpointDot(start, brush);
+            AddEndpointDot(end, brush);
+        }
+    }
+
+    private static PathGeometry CreateCurveGeometry(Point start, Point end)
+    {
+        var dx = Math.Max(24d, Math.Abs(end.X - start.X) * 0.5);
+        var geometry = new PathGeometry();
+        var figure = new PathFigure { StartPoint = start };
+
+        figure.Segments.Add(new BezierSegment(
+            new Point(start.X + dx, start.Y),
+            new Point(end.X - dx, end.Y),
+            end,
+            isStroked: true));
+
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
+    private void AddEndpointDot(Point center, Brush brush)
+    {
+        var dot = new Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = brush,
+            Opacity = 0.9,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(dot, center.X - dot.Width / 2);
+        Canvas.SetTop(dot, center.Y - dot.Height / 2);
+        ConnectionsCanvas.Children.Add(dot);
+    }
+
+    private static FrameworkElement? FindContainer(ItemsControl control, object item)
+        => control.ItemContainerGenerator.ContainerFromItem(item) as FrameworkElement;
+
+    private bool IsWithinCanvas(Point point)
+        => point.X >= -1 && point.X <= ConnectionsCanvas.ActualWidth + 1
+        && point.Y >= -1 && point.Y <= ConnectionsCanvas.ActualHeight + 1;
+
+    private Point? GetAnchorPoint(FrameworkElement element, bool rightSide)
+    {
+        try
+        {
+            var local = new Point(rightSide ? element.ActualWidth : 0, element.ActualHeight / 2);
+            // TransformToVisual (no TransformToAncestor): el Canvas es un
+            // hermano de las tarjetas, no un ancestro de ellas.
+            var origin = element.TransformToVisual(ConnectionsCanvas).Transform(local);
+            return origin;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 }
