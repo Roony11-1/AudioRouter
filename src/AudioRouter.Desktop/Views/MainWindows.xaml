@@ -570,6 +570,16 @@
                                 <Setter Property="BorderBrush" Value="#38BDF8"/>
                                 <Setter Property="BorderThickness" Value="1.5"/>
                             </DataTrigger>
+                            <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                                <Setter Property="BorderBrush" Value="#38BDF8"/>
+                                <Setter Property="BorderThickness" Value="1.5"/>
+                                <Setter Property="Background" Value="#0C2436"/>
+                                <Setter Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="26" ShadowDepth="0" Color="#38BDF8" Opacity="0.45"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
@@ -1793,7 +1803,8 @@
                                             <ItemsControl x:Name="InputDevicesControl"
                                                           ItemsSource="{Binding InputDevices}"
                                                           ItemTemplate="{StaticResource InputDeviceCardTemplate}"
-                                                          Style="{StaticResource ColumnItemsStyle}"/>
+                                                          Style="{StaticResource ColumnItemsStyle}"
+                                                          AllowDrop="True"/>
                                             <TextBlock Text="No input devices">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyColumnTextStyle}">

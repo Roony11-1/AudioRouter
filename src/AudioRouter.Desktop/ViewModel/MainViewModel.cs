@@ -104,10 +104,39 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// Si una entrada es el lado de captura de un cable virtual
+    /// ("CABLE Output" de VB-CABLE), devuelve su lado de reproducción
+    /// emparejado ("CABLE Input"). Enrutando un proceso a ese endpoint de
+    /// reproducción, el lado de captura suena como micrófono en las apps que
+    /// lo seleccionen (p. ej. el "micrófono" de Discord percibe el audio).
+    /// </summary>
+    public OutputDeviceItemViewModel? FindVirtualMicPlayback(string captureFriendlyName)
+    {
+        var playbackName = VirtualMicPlaybackName(captureFriendlyName);
+        if (playbackName is null) return null;
+
+        return OutputDevices.FirstOrDefault(d =>
+            string.Equals(d.FriendlyName, playbackName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? VirtualMicPlaybackName(string captureFriendlyName)
+    {
+        const string outputSuffix = " Output";
+        if (!captureFriendlyName.EndsWith(outputSuffix, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var baseName = captureFriendlyName[..^outputSuffix.Length];
+        return baseName + " Input";
+    }
+
+    private static bool IsVirtualMicPair(string captureFriendlyName, string playbackFriendlyName)
+        => string.Equals(VirtualMicPlaybackName(captureFriendlyName), playbackFriendlyName, StringComparison.OrdinalIgnoreCase);
+
     public string? RouteStatusMessage
     {
         get => _routeStatusMessage;
-        private set
+        internal set
         {
             if (SetProperty(ref _routeStatusMessage, value))
                 OnPropertyChanged(nameof(HasRouteStatus));
@@ -166,9 +195,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 if (!result.IsLoopbackRoute)
                     _desiredRoutes.Remove(process.Key);
 
-                RouteStatusMessage = result.IsLoopbackRoute
-                    ? $"{process.ProcessName} now plays on {target.FriendlyName} (live route)."
-                    : $"{process.ProcessName} now plays on {target.FriendlyName}.";
+                var virtualCapture = InputDevices.FirstOrDefault(d => IsVirtualMicPair(d.FriendlyName, target.FriendlyName));
+                RouteStatusMessage =
+                    virtualCapture is not null && result.IsLoopbackRoute
+                        ? $"{process.ProcessName} now plays into virtual microphone '{virtualCapture.FriendlyName}' (live route)."
+                        : result.IsLoopbackRoute
+                            ? $"{process.ProcessName} now plays on {target.FriendlyName} (live route)."
+                            : $"{process.ProcessName} now plays on {target.FriendlyName}.";
             }
             else
             {

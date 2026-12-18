@@ -27,6 +27,7 @@ public partial class MainWindow : Window
 
     private ProcessItemViewModel? _mouseDownProcess;
     private ItemsControl? _dragSourceControl;
+    private InputDeviceItemViewModel? _dropTargetInput;
     private Point _dragStartPoint;
     private bool _isDragging;
 
@@ -49,6 +50,11 @@ public partial class MainWindow : Window
         OutputDevicesControl.DragOver += OnOutputDragOver;
         OutputDevicesControl.DragLeave += OnOutputDragLeave;
         OutputDevicesControl.Drop += OnOutputDrop;
+
+        InputDevicesControl.DragEnter += OnInputDragOver;
+        InputDevicesControl.DragOver += OnInputDragOver;
+        InputDevicesControl.DragLeave += OnInputDragLeave;
+        InputDevicesControl.Drop += OnInputDrop;
     }
 
     private static Brush FrozenGradient(string from, string to)
@@ -298,6 +304,83 @@ public partial class MainWindow : Window
         ScheduleRedraw();
     }
 
+    // Drop sobre una entrada virtual (p. ej. "CABLE Output" de VB-CABLE): el
+    // proceso se enruta a su lado de reproducción emparejado ("CABLE Input"),
+    // así las apps que escuchan ese micrófono virtual perciben su audio.
+    private void ClearInputDropTarget()
+    {
+        if (_dropTargetInput is not null)
+        {
+            _dropTargetInput.IsDropTarget = false;
+            _dropTargetInput = null;
+        }
+    }
+
+    private void OnInputDragOver(object sender, DragEventArgs e)
+    {
+        if (_viewModel is null) return;
+
+        var input = FindItem<InputDeviceItemViewModel>(e.OriginalSource);
+        var playback = input is not null
+            ? _viewModel.FindVirtualMicPlayback(input.FriendlyName)
+            : null;
+        var canDrop = playback is not null && e.Data.GetDataPresent(ProcessDataFormat);
+
+        ClearInputDropTarget();
+        if (canDrop)
+        {
+            _dropTargetInput = input;
+            input!.IsDropTarget = true;
+            // Resalta también el lado de reproducción y la línea punteada.
+            _viewModel.DropTargetOutput = playback;
+        }
+        else
+        {
+            _viewModel.DropTargetOutput = null;
+        }
+
+        e.Effects = canDrop ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+        ScheduleRedraw();
+    }
+
+    private void OnInputDragLeave(object sender, DragEventArgs e)
+    {
+        if (_viewModel is null) return;
+        ClearInputDropTarget();
+        _viewModel.DropTargetOutput = null;
+        ScheduleRedraw();
+    }
+
+    private void OnInputDrop(object sender, DragEventArgs e)
+    {
+        var input = FindItem<InputDeviceItemViewModel>(e.OriginalSource);
+        var playback = input is not null && _viewModel is not null
+            ? _viewModel.FindVirtualMicPlayback(input.FriendlyName)
+            : null;
+        var processKey = e.Data.GetData(ProcessDataFormat) as string;
+
+        if (_viewModel is not null && playback is not null && processKey is not null)
+        {
+            var process = _viewModel.Processes.FirstOrDefault(p => p.Key == processKey)
+                ?? _viewModel.InactiveProcesses.FirstOrDefault(p => p.Key == processKey);
+            if (process is not null)
+                _viewModel.AssignOutput(process, playback);
+        }
+        else if (_viewModel is not null)
+        {
+            _viewModel.RouteStatusMessage =
+                "That input is not a virtual microphone. Install a virtual cable (e.g. VB-CABLE) to route a process into a listening app's microphone.";
+        }
+
+        ClearInputDropTarget();
+        if (_viewModel is not null)
+            _viewModel.DropTargetOutput = null;
+
+        e.Handled = true;
+        ScheduleRedraw();
+    }
+
     #endregion
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -369,7 +452,7 @@ public partial class MainWindow : Window
             activeProcess = null;
         }
 
-        var segments = new List<(RoutingConnection? Connection, Point Start, Point End, bool IsPreview)>();
+        var segments = new List<(RoutingConnection? Connection, Point Start, Point End, bool IsPreview, bool IsFocused)>();
         var signature = new StringBuilder();
 
         void TryAddSegment(RoutingConnection? connection, ItemsControl sourceControl, object sourceItem,
@@ -387,8 +470,12 @@ public partial class MainWindow : Window
             // su línea cruzaría toda la ventana: se oculta hasta que vuelve a verse.
             if (!IsWithinCanvas(start.Value) || !IsWithinCanvas(end.Value)) return;
 
-            segments.Add((connection, start.Value, end.Value, isPreview));
+            var isFocused = isPreview
+                || (connection is not null && activeProcess is not null && connection.ProcessKey == activeProcess.Key);
+
+            segments.Add((connection, start.Value, end.Value, isPreview, isFocused));
             signature.Append(connection?.Key ?? "preview")
+                .Append(isFocused ? '*' : 'o')
                 .Append('@')
                 .Append(start.Value.X.ToString("F1", CultureInfo.InvariantCulture)).Append(',')
                 .Append(start.Value.Y.ToString("F1", CultureInfo.InvariantCulture)).Append('>')
@@ -396,39 +483,42 @@ public partial class MainWindow : Window
                 .Append(end.Value.Y.ToString("F1", CultureInfo.InvariantCulture)).Append(';');
         }
 
-        // Se dibujan las líneas del proceso seleccionado/arrastrado, esté en la
-        // lista principal o en el grupo de procesos ocultos (expander abierto).
+        // Líneas de TODAS las sesiones activas: las del proceso en focus
+        // (seleccionado/arrastrado) fuertes con puntos; las demás sesiones vivas
+        // finas y tenues, visibles directamente sin tener que seleccionarlas.
+        // Solo sesiones Active: una inactiva/expirada puede existir en un
+        // dispositivo sin sonar; dibujarla confundía porque parecía una ruta
+        // viva. Su destino se sigue viendo en los chips INPUT/OUTPUT.
+        foreach (var connection in _viewModel.Connections)
+        {
+            if (!connection.IsActive) continue;
+
+            var processItem = connection.IsOutput ? connection.SourceItem : connection.TargetItem;
+            var processControl = processItem is ProcessItemViewModel process
+                && !_viewModel.Processes.Contains(process)
+                ? InactiveProcessesControl
+                : ProcessesControl;
+
+            if (connection.IsOutput)
+                TryAddSegment(connection, processControl, connection.SourceItem,
+                    OutputDevicesControl, connection.TargetItem, isPreview: false);
+            else
+                TryAddSegment(connection, InputDevicesControl, connection.SourceItem,
+                    processControl, connection.TargetItem, isPreview: false);
+        }
+
         if (activeProcess is not null)
         {
             var processControl = _viewModel.Processes.Contains(activeProcess)
                 ? ProcessesControl
                 : InactiveProcessesControl;
 
-            foreach (var connection in _viewModel.Connections)
-            {
-                if (connection.ProcessKey != activeProcess.Key) continue;
-
-                // Solo se dibujan líneas de sesiones que están sonando de
-                // verdad (Active). Una sesión inactiva/expirada igual puede
-                // existir en un dispositivo sin sonar: dibujarla (más fina)
-                // confundía porque parecía una ruta viva. Su destino se sigue
-                // viendo en los chips INPUT/OUTPUT de la tarjeta.
-                if (!connection.IsActive) continue;
-
-                if (connection.IsOutput)
-                    TryAddSegment(connection, processControl, connection.SourceItem,
-                        OutputDevicesControl, connection.TargetItem, isPreview: false);
-                else
-                    TryAddSegment(connection, InputDevicesControl, connection.SourceItem,
-                        processControl, connection.TargetItem, isPreview: false);
-            }
-
             // Línea punteada hacia el destino bajo el cursor durante el arrastre.
             var dropTarget = _viewModel.DropTargetOutput;
             if (_viewModel.DraggingProcess is not null && dropTarget is not null)
             {
                 var alreadyDrawn = segments.Any(s =>
-                    !s.IsPreview && s.Connection?.IsOutput == true
+                    s.IsFocused && !s.IsPreview && s.Connection?.IsOutput == true
                     && ReferenceEquals(s.Connection.TargetItem, dropTarget));
 
                 if (!alreadyDrawn)
@@ -448,7 +538,7 @@ public partial class MainWindow : Window
 
         ConnectionsCanvas.Children.Clear();
 
-        foreach (var (connection, start, end, isPreview) in segments)
+        foreach (var (connection, start, end, isPreview, isFocused) in segments)
         {
             var isOutputSide = isPreview || connection?.IsOutput == true;
             var brush = isOutputSide ? OutputConnectionBrush : InputConnectionBrush;
@@ -456,12 +546,12 @@ public partial class MainWindow : Window
             var path = new Path
             {
                 Stroke = brush,
-                StrokeThickness = isPreview ? 2.2 : isOutputSide
-                    ? (connection!.IsActive ? 2.4 : 1.4)
-                    : (connection!.IsActive ? 2.0 : 1.2),
-                Opacity = isPreview ? 0.95 : isOutputSide
-                    ? (connection!.IsActive ? 0.9 : 0.35)
-                    : (connection!.IsActive ? 0.75 : 0.3),
+                StrokeThickness = isPreview ? 2.2 : isFocused
+                    ? (isOutputSide ? 2.4 : 2.0)
+                    : 1.15,
+                Opacity = isPreview ? 0.95 : isFocused
+                    ? (isOutputSide ? 0.9 : 0.75)
+                    : (isOutputSide ? 0.32 : 0.26),
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeDashArray = isPreview ? new DoubleCollection { 4, 3 } : null,
@@ -470,8 +560,12 @@ public partial class MainWindow : Window
             };
             ConnectionsCanvas.Children.Add(path);
 
-            AddEndpointDot(start, brush);
-            AddEndpointDot(end, brush);
+            // Puntos de extremo solo en focus: en las tenues saturarían el grafo.
+            if (isFocused)
+            {
+                AddEndpointDot(start, brush);
+                AddEndpointDot(end, brush);
+            }
         }
     }
 
