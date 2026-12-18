@@ -20,9 +20,13 @@ public partial class App : Application
         var enumerator = new MMDeviceEnumerator();
 
         IAudioDeviceProvider provider = new NAudioDeviceProvider(enumerator);
-        var useCase = new GetOutputDevices(provider);
-        _viewModel = new MainViewModel(useCase);
+        var getOutput = new GetOutputDevices(provider);
+        var getInput = new GetInputDevices(provider);
+        var router = new WindowsAudioOutputRouter(enumerator);
+        var routeOutput = new RouteProcessOutput(router);
+        _viewModel = new MainViewModel(getOutput, getInput, routeOutput, router);
         _disposables.Add(_viewModel);
+        _disposables.Add(router);
 
         var window = new MainWindow
         {

@@ -15,6 +15,12 @@ public abstract class AudioDeviceState
         public override string ToString() => "Active";
     }
 
+    public sealed class Disabled : AudioDeviceState
+    {
+        public override bool IsAvaliable => false;
+        public override string ToString() => "Disabled";
+    }
+
     public sealed class Unplugged : AudioDeviceState
     {
         public override bool IsAvaliable => false;
