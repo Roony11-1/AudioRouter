@@ -39,12 +39,23 @@ internal sealed class ProcessLoopbackRoutingEngine(
     private bool _stopRequested;
     private bool _disposed;
     private long _bytesCaptured;
+    private int _muted;
 
     public MMDevice SourceDevice { get; } = sourceDevice;
     public MMDevice TargetDevice { get; } = targetDevice;
     public int ProcessId { get; } = processId;
 
     public long BytesCaptured => Interlocked.Read(ref _bytesCaptured);
+
+    /// <summary>
+    /// Silencia/restaura la reproducción en destino sin tocar la sesión origen
+    /// (su Mute detendría la señal capturada). Seguro desde cualquier hilo.
+    /// </summary>
+    public void SetMuted(bool muted)
+    {
+        Volatile.Write(ref _muted, muted ? 1 : 0);
+        try { _bridge?.SetMuted(muted); } catch { }
+    }
 
     /// <summary>Se dispara si la captura se detiene sin petición nuestra (p. ej. el proceso terminó).</summary>
     public event Action? StoppedUnexpectedly;
@@ -66,6 +77,7 @@ internal sealed class ProcessLoopbackRoutingEngine(
         }
 
         var bridge = new RealtimeAudioBridge(captureFormat, outputFormat, CaptureCompensationGain);
+        bridge.SetMuted(Volatile.Read(ref _muted) != 0);
         _recorder = recorder;
         _bridge = bridge;
 

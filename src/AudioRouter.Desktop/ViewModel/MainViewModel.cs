@@ -17,7 +17,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     // Ruta deseada por proceso (overlay optimista): con loopback en vivo la
     // sesión sigue enumerada en su dispositivo original (con volumen ínfimo),
     // así que se muestran el destino y el volumen previos al enrutado.
-    private readonly Dictionary<string, (string Id, string Name, float Volume)> _desiredRoutes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Id, string Name, float Volume, bool IsMuted)> _desiredRoutes = new(StringComparer.Ordinal);
 
     private ProcessItemViewModel? _selectedProcess;
     private ProcessItemViewModel? _draggingProcess;
@@ -130,15 +130,21 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var alreadyThere = process.OutputDeviceIds.Contains(target.Id)
-            && !_desiredRoutes.ContainsKey(process.Key);
+        // Solo es no-op si el proceso suena ÚNICAMENTE en el destino. Si tiene
+        // sesiones en varios dispositivos (p. ej. auriculares + altavoces del
+        // notebook), soltarlo en uno de ellos debe mover las demás sesiones:
+        // bloquear solo porque "ya tiene una sesión ahí" obligaba a pasar por
+        // un intermediario para poder moverlo.
+        var alreadyThere = !_desiredRoutes.ContainsKey(process.Key)
+            && process.ActualOutputDeviceIds.Count > 0
+            && process.ActualOutputDeviceIds.All(id => id == target.Id);
         if (alreadyThere)
         {
             RouteStatusMessage = $"{process.ProcessName} is already playing on {target.FriendlyName}.";
             return;
         }
 
-        _desiredRoutes[process.Key] = (target.Id, target.FriendlyName, process.Volume);
+        _desiredRoutes[process.Key] = (target.Id, target.FriendlyName, process.Volume, process.IsMuted);
         process.IsRouting = true;
         process.RoutingTargetName = target.FriendlyName;
         RouteStatusMessage = $"Routing {process.ProcessName} → {target.FriendlyName}…";
@@ -153,8 +159,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             if (result.Success)
             {
-                // Si el snapshot ya lo sitúa allí, el overlay sobra.
-                if (process.ActualOutputDeviceIds.Contains(target.Id))
+                // Ruta nativa (sin loopback): el sonido quedó en el destino por
+                // sí solo y el overlay sobra. Con loopback vivo el overlay se
+                // conserva aunque ya existiera una sesión nativa en el destino:
+                // las demás sesiones se reproducen ahí vía el puente.
+                if (!result.IsLoopbackRoute)
                     _desiredRoutes.Remove(process.Key);
 
                 RouteStatusMessage = result.IsLoopbackRoute
@@ -197,7 +206,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             device => new OutputDeviceItemViewModel(
                 device,
                 OnOutputDeviceVolumeChanged,
-                _volumeController?.GetOutputDeviceVolume(device.Id)));
+                _volumeController?.GetOutputDeviceVolume(device.Id),
+                OnOutputDeviceMutedChanged,
+                _volumeController?.GetOutputDeviceMuted(device.Id)));
 
         ReconcileCollection(
             UnavailableOutputDevices,
@@ -227,7 +238,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             device => new InputDeviceItemViewModel(
                 device,
                 OnInputDeviceVolumeChanged,
-                _volumeController?.GetInputDeviceVolume(device.Id)));
+                _volumeController?.GetInputDeviceVolume(device.Id),
+                OnInputDeviceMutedChanged,
+                _volumeController?.GetInputDeviceMuted(device.Id)));
 
         ReconcileCollection(
             UnavailableInputDevices,
@@ -251,6 +264,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (volume is not null)
                 item.SetVolumeFromSource(volume.Value);
         }
+
+        if (device.State.IsAvaliable && (!wasAvailable || !item.HasMute))
+        {
+            var muted = _volumeController?.GetInputDeviceMuted(device.Id);
+            if (muted is not null)
+                item.SetMuteFromSource(muted.Value);
+        }
     }
 
     private void UpdateOutputDevice(OutputDeviceItemViewModel item, AudioOutputDevice device)
@@ -264,6 +284,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (volume is not null)
                 item.SetVolumeFromSource(volume.Value);
         }
+
+        if (device.State.IsAvaliable && (!wasAvailable || !item.HasMute))
+        {
+            var muted = _volumeController?.GetOutputDeviceMuted(device.Id);
+            if (muted is not null)
+                item.SetMuteFromSource(muted.Value);
+        }
     }
 
     private void OnProcessVolumeChanged(ProcessItemViewModel process, float volume)
@@ -271,16 +298,32 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // Mantener sincronizado el overlay para que el snapshot (que trae el
         // volumen atenuado de la sesión origen) no devuelva la barra a 0 %.
         if (_desiredRoutes.TryGetValue(process.Key, out var desired))
-            _desiredRoutes[process.Key] = (desired.Id, desired.Name, volume);
+            _desiredRoutes[process.Key] = (desired.Id, desired.Name, volume, desired.IsMuted);
 
         _volumeController?.SetProcessVolume(process.ProcessId, volume);
+    }
+
+    private void OnProcessMutedChanged(ProcessItemViewModel process, bool muted)
+    {
+        // Igual que el volumen: en ruta, el snapshot trae la sesión origen sin
+        // mutear (la captura necesita señal); el overlay conserva el deseado.
+        if (_desiredRoutes.TryGetValue(process.Key, out var desired))
+            _desiredRoutes[process.Key] = (desired.Id, desired.Name, desired.Volume, muted);
+
+        _volumeController?.SetProcessMuted(process.ProcessId, muted);
     }
 
     private void OnOutputDeviceVolumeChanged(string deviceId, float volume)
         => _volumeController?.SetOutputDeviceVolume(deviceId, volume);
 
+    private void OnOutputDeviceMutedChanged(string deviceId, bool muted)
+        => _volumeController?.SetOutputDeviceMuted(deviceId, muted);
+
     private void OnInputDeviceVolumeChanged(string deviceId, float volume)
         => _volumeController?.SetInputDeviceVolume(deviceId, volume);
+
+    private void OnInputDeviceMutedChanged(string deviceId, bool muted)
+        => _volumeController?.SetInputDeviceMuted(deviceId, muted);
 
     #region Graph derivation
 
@@ -385,7 +428,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     acc.Representative.ProcessId,
                     acc.Representative.State,
                     desired.Volume,
-                    acc.Representative.IsSystem);
+                    acc.Representative.IsSystem,
+                    desired.IsMuted);
 
                 acc.OutputSessionsByDevice.Clear();
                 acc.OutputSessionsByDevice[desired.Id] = new ProcessItemViewModel.SessionOnDevice(
@@ -422,7 +466,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             static acc => acc.Key,
             static item => item.Key,
             ApplyProcess,
-            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged));
+            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged, OnProcessMutedChanged));
 
         ReconcileCollection(
             InactiveProcesses,
@@ -430,7 +474,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             static acc => acc.Key,
             static item => item.Key,
             ApplyProcess,
-            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged));
+            acc => new ProcessItemViewModel(acc.ProcessId, acc.ProcessName, acc.IsSystem, OnProcessVolumeChanged, OnProcessMutedChanged));
 
         var inputById = InputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var outputById = OutputDevices.ToDictionary(item => item.Id, StringComparer.Ordinal);
@@ -481,6 +525,26 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             static (item, data) => item.UpdateEndpoints(data.SourceItem, data.TargetItem, data.IsActive),
             static data => new RoutingConnection(
                 data.Kind, data.Key, data.SourceItem, data.TargetItem, data.ProcessKey, data.DeviceId, data.IsActive));
+
+        // Si la sesión seleccionada desapareció (o el proceso se movió entre
+        // la lista activa y la agrupada, que crea otra instancia), se remapea
+        // por clave o se limpia la selección para que no quede ninguna línea
+        // dibujada hacia una tarjeta que ya no existe.
+        if (_selectedProcess is not null
+            && !ReferenceEquals(processByKey.GetValueOrDefault(_selectedProcess.Key), _selectedProcess))
+        {
+            SelectedProcess = processByKey.TryGetValue(_selectedProcess.Key, out var current)
+                ? current
+                : null;
+        }
+
+        if (_draggingProcess is not null
+            && !ReferenceEquals(processByKey.GetValueOrDefault(_draggingProcess.Key), _draggingProcess))
+        {
+            DraggingProcess = processByKey.TryGetValue(_draggingProcess.Key, out var currentDrag)
+                ? currentDrag
+                : null;
+        }
     }
 
     /// <summary>

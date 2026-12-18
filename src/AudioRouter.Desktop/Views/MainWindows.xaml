@@ -113,10 +113,20 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid Background="Transparent">
+                            <!-- Fondo de referencia de la escala logarítmica:
+                                 de nivel bajo/medio/alto -->
                             <Border Height="4"
                                     CornerRadius="2"
-                                    Background="#1F2D44"
-                                    VerticalAlignment="Center"/>
+                                    VerticalAlignment="Center">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#182A44" Offset="0"/>
+                                        <GradientStop Color="#1E3554" Offset="0.333"/>
+                                        <GradientStop Color="#274468" Offset="0.667"/>
+                                        <GradientStop Color="#33557F" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
                             <Track x:Name="PART_Track" VerticalAlignment="Center">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}"
@@ -131,6 +141,64 @@
                                 </Track.Thumb>
                             </Track>
                         </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Botón de mute junto al slider: altavoz / altavoz tachado en rojo -->
+        <Style x:Key="MuteToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Background" Value="#111E33"/>
+            <Setter Property="BorderBrush" Value="#223657"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ToolTip" Value="Mute / unmute"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bg"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <Grid>
+                                <Viewbox Width="15" Height="15" x:Name="OnIcon">
+                                    <Path Fill="{TemplateBinding Foreground}"
+                                          Data="M3,9 L7,9 L12,4 L12,20 L7,15 L3,15 L3,9 Z M16.5,12 C16.5,10.23 15.5,8.71 14,7.97 L14,16.02 C15.5,15.29 16.5,13.77 16.5,12 Z M14,3.23 L14,5.29 C16.89,6.15 19,8.83 19,12 C19,15.17 16.89,17.85 14,18.71 L14,20.77 C18.01,19.86 21,16.28 21,12 C21,7.72 18.01,4.14 14,3.23 Z"/>
+                                </Viewbox>
+                                <Viewbox Width="15" Height="15" x:Name="OffIcon" Visibility="Collapsed">
+                                    <Grid>
+                                        <Path Fill="{TemplateBinding Foreground}"
+                                              Data="M3,9 L7,9 L12,4 L12,20 L7,15 L3,15 L3,9 Z"/>
+                                        <Path Stroke="{TemplateBinding Foreground}"
+                                              StrokeThickness="2"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Data="M16,9 L22,15 M22,9 L16,15"/>
+                                    </Grid>
+                                </Viewbox>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#1B2C49"/>
+                                <Setter Property="Foreground" Value="#E2E8F0"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="OnIcon" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="OffIcon" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Bg" Property="Background" Value="#3B1414"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#7F1D1D"/>
+                                <Setter Property="Foreground" Value="#FCA5A5"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -551,16 +619,69 @@
                         <StackPanel>
                             <Grid Margin="0,0,0,1">
                                 <TextBlock Text="INPUT LEVEL" Style="{StaticResource VolumeLabelStyle}"/>
-                                <TextBlock HorizontalAlignment="Right"
-                                           Text="{Binding Volume, StringFormat='{}{0:P0}'}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="#7DD3FC"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding VolumeDecibelsText}"
+                                               FontSize="10.5"
+                                               Foreground="#64748B"
+                                               Margin="0,0,7,0"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding VolumePercentText}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#7DD3FC"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
                             </Grid>
-                            <Slider Foreground="#38BDF8"
-                                    Style="{StaticResource ModernSliderStyle}"
-                                    Minimum="0" Maximum="100"
-                                    Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton Style="{StaticResource MuteToggleStyle}"
+                                              IsChecked="{Binding IsMuted, Mode=TwoWay}"
+                                              VerticalAlignment="Center"/>
+                                <Slider Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Foreground="#38BDF8"
+                                        Style="{StaticResource ModernSliderStyle}"
+                                        Minimum="0" Maximum="100"
+                                        ToolTip="Windows master volume (same as Fn+↑/↓)"
+                                        Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            </Grid>
+                            <!-- Referencia de escala Windows (lineal, como Fn+↑/↓): 0% / 50% / 100% -->
+                            <Grid Margin="47,1,11,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="4"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Left"/>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="1" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Grid Grid.Row="1" Margin="0,1,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="0%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Left"/>
+                                    <TextBlock Grid.Column="0" Text="50%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="1" Text="100%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                </Grid>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -636,16 +757,69 @@
                         <StackPanel>
                             <Grid Margin="0,0,0,1">
                                 <TextBlock Text="OUTPUT LEVEL" Style="{StaticResource VolumeLabelStyle}"/>
-                                <TextBlock HorizontalAlignment="Right"
-                                           Text="{Binding Volume, StringFormat='{}{0:P0}'}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="#6EE7B7"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding VolumeDecibelsText}"
+                                               FontSize="10.5"
+                                               Foreground="#64748B"
+                                               Margin="0,0,7,0"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding VolumePercentText}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#6EE7B7"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
                             </Grid>
-                            <Slider Foreground="#34D399"
-                                    Style="{StaticResource ModernSliderStyle}"
-                                    Minimum="0" Maximum="100"
-                                    Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton Style="{StaticResource MuteToggleStyle}"
+                                              IsChecked="{Binding IsMuted, Mode=TwoWay}"
+                                              VerticalAlignment="Center"/>
+                                <Slider Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Foreground="#34D399"
+                                        Style="{StaticResource ModernSliderStyle}"
+                                        Minimum="0" Maximum="100"
+                                        ToolTip="Windows master volume (same as Fn+↑/↓)"
+                                        Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            </Grid>
+                            <!-- Referencia de escala Windows (lineal, como Fn+↑/↓): 0% / 50% / 100% -->
+                            <Grid Margin="47,1,11,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="4"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Left"/>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="1" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Grid Grid.Row="1" Margin="0,1,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="0%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Left"/>
+                                    <TextBlock Grid.Column="0" Text="50%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="1" Text="100%" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                </Grid>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -815,17 +989,75 @@
                     <Border Style="{StaticResource VolumeBoxStyle}" Margin="0,13,0,0">
                         <StackPanel>
                             <Grid Margin="0,0,0,1">
-                                <TextBlock Text="APP VOLUME" Style="{StaticResource VolumeLabelStyle}"/>
-                                <TextBlock HorizontalAlignment="Right"
-                                           Text="{Binding Volume, StringFormat='{}{0:P0}'}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="#C4B5FD"/>
+                                <TextBlock Text="APP VOLUME · LOG" Style="{StaticResource VolumeLabelStyle}"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding VolumeDecibelsText}"
+                                               FontSize="10.5"
+                                               Foreground="#64748B"
+                                               Margin="0,0,7,0"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding VolumePercentText}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#C4B5FD"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
                             </Grid>
-                            <Slider Foreground="#A78BFA"
-                                    Style="{StaticResource ModernSliderStyle}"
-                                    Minimum="0" Maximum="100"
-                                    Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton Style="{StaticResource MuteToggleStyle}"
+                                              IsChecked="{Binding IsMuted, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanRoute}"
+                                              VerticalAlignment="Center"/>
+                                <Slider Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Foreground="#A78BFA"
+                                        Style="{StaticResource ModernSliderStyle}"
+                                        Minimum="0" Maximum="100"
+                                        ToolTip="Logarithmic volume (-24 to 0 dB)"
+                                        Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            </Grid>
+                            <!-- Referencia de escala: -24 / -16 / -8 / 0 dB (log suave) -->
+                            <Grid Margin="47,1,11,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="4"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Left"/>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="1" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="2" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Grid Grid.Row="1" Margin="0,1,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="-24" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Left"/>
+                                    <TextBlock Grid.Column="0" Text="-16" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="1" Text="-8" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="2" Text="0 dB" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                </Grid>
+                            </Grid>
                         </StackPanel>
                     </Border>
 
@@ -1003,19 +1235,77 @@
                     <!-- Volumen relativo editable también para procesos ocultos -->
                     <Border Style="{StaticResource VolumeBoxStyle}" Margin="0,8,0,0" Padding="9,6,9,3">
                         <StackPanel>
-                            <Grid>
-                                <TextBlock Text="APP VOLUME" Style="{StaticResource VolumeLabelStyle}" FontSize="8.5"/>
-                                <TextBlock HorizontalAlignment="Right"
-                                           Text="{Binding Volume, StringFormat='{}{0:P0}'}"
-                                           FontSize="11"
-                                           FontWeight="SemiBold"
-                                           Foreground="#A5B4FC"/>
+                            <Grid Margin="0,0,0,1">
+                                <TextBlock Text="APP VOLUME · LOG" Style="{StaticResource VolumeLabelStyle}" FontSize="8.5"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding VolumeDecibelsText}"
+                                               FontSize="9.5"
+                                               Foreground="#64748B"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding VolumePercentText}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#A5B4FC"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
                             </Grid>
-                            <Slider Foreground="#818CF8"
-                                    Style="{StaticResource ModernSliderStyle}"
-                                    Height="20"
-                                    Minimum="0" Maximum="100"
-                                    Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton Style="{StaticResource MuteToggleStyle}"
+                                              IsChecked="{Binding IsMuted, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanRoute}"
+                                              VerticalAlignment="Center"/>
+                                <Slider Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Foreground="#818CF8"
+                                        Style="{StaticResource ModernSliderStyle}"
+                                        Height="20"
+                                        Minimum="0" Maximum="100"
+                                        ToolTip="Logarithmic volume (-24 to 0 dB)"
+                                        Value="{Binding VolumePercent, Mode=TwoWay}"/>
+                            </Grid>
+                            <!-- Referencia de escala: -24 / -16 / -8 / 0 dB (log suave) -->
+                            <Grid Margin="47,1,11,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="4"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Left"/>
+                                    <Rectangle Grid.Column="0" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="1" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                    <Rectangle Grid.Column="2" Width="1" Height="4" Fill="#475569" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Grid Grid.Row="1" Margin="0,1,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="-24" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Left"/>
+                                    <TextBlock Grid.Column="0" Text="-16" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="1" Text="-8" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="2" Text="0 dB" FontSize="8.5" FontWeight="SemiBold" Foreground="#54657F" HorizontalAlignment="Right"/>
+                                </Grid>
+                            </Grid>
                         </StackPanel>
                     </Border>
 

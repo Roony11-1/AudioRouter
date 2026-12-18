@@ -48,6 +48,11 @@ internal sealed class RealtimeAudioBridge : IWaveProvider
     private bool _everPlayed;
     private float _fadeGain;
     private int _fadeInRemaining;
+    private float _muteGain = 1f;
+
+    // 1 = audible, 0 = silenciado. Lo escribe cualquier hilo (UI vía router),
+    // lo lee el consumidor con rampa corta para evitar clics al mutear.
+    private int _muteTarget = 1;
 
     public RealtimeAudioBridge(WaveFormat inputFormat, WaveFormat outputFormat, float inputGain)
     {
@@ -83,6 +88,10 @@ internal sealed class RealtimeAudioBridge : IWaveProvider
 
     private static int FramesForMs(int sampleRate, double ms)
         => Math.Max(1, (int)Math.Ceiling(sampleRate * ms / 1000.0));
+
+    /// <summary>Silencia/restaura la salida del puente con una rampa de ~3 ms.</summary>
+    public void SetMuted(bool muted)
+        => Volatile.Write(ref _muteTarget, muted ? 0 : 1);
 
     /// <summary>
     /// Empuja un bloque de muestras intercaladas del formato de captura
@@ -190,27 +199,35 @@ internal sealed class RealtimeAudioBridge : IWaveProvider
             var inverse = 1f - frac;
             var dst = outIndex * channels;
 
+            var frameGain = 1f;
             if (_fadeInRemaining > 0)
             {
                 _fadeGain += fadeStep;
                 if (_fadeGain > 1f) _fadeGain = 1f;
                 _fadeInRemaining--;
-                var gain = _fadeGain;
-                for (var c = 0; c < channels; c++)
-                {
-                    var a = _ring[baseIndex + c];
-                    var b = _ring[nextIndex + c];
-                    floats[dst + c] = (a * inverse + b * frac) * gain;
-                }
+                frameGain = _fadeGain;
             }
-            else
+
+            // Rampa de mute/unmute (~FadeMs): evita clics al conmutar.
+            var muteTarget = Volatile.Read(ref _muteTarget);
+            if (muteTarget == 0)
             {
-                for (var c = 0; c < channels; c++)
-                {
-                    var a = _ring[baseIndex + c];
-                    var b = _ring[nextIndex + c];
-                    floats[dst + c] = a * inverse + b * frac;
-                }
+                _muteGain -= fadeStep;
+                if (_muteGain < 0f) _muteGain = 0f;
+            }
+            else if (_muteGain < 1f)
+            {
+                _muteGain += fadeStep;
+                if (_muteGain > 1f) _muteGain = 1f;
+            }
+
+            frameGain *= _muteGain;
+
+            for (var c = 0; c < channels; c++)
+            {
+                var a = _ring[baseIndex + c];
+                var b = _ring[nextIndex + c];
+                floats[dst + c] = (a * inverse + b * frac) * frameGain;
             }
 
             _readPos += _step;

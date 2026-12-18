@@ -39,8 +39,9 @@ public static class AudioDeviceMapper
                 var isSystem = processId == 0;
                 var state = AudioSessionStateFactory.Create(control.State);
                 var volume = control.SimpleAudioVolume?.Volume ?? 0f;
+                var isMuted = control.SimpleAudioVolume?.Mute ?? false;
 
-                result.Add(new AudioSession(processName, processId, state, volume, isSystem));
+                result.Add(new AudioSession(processName, processId, state, volume, isSystem, isMuted));
             }
 
             return result;

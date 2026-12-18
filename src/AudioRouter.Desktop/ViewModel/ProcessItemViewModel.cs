@@ -76,12 +76,22 @@ public sealed class ProcessItemViewModel(
         private set
         {
             if (SetProperty(ref _volume, value))
+            {
                 OnPropertyChanged(nameof(VolumePercent));
+                OnPropertyChanged(nameof(VolumePercentText));
+                OnPropertyChanged(nameof(VolumeDecibelsText));
+            }
         }
     }
 
+    /// <summary>Porcentaje perceptual legible ("90%") o "Muted".</summary>
+    public string VolumePercentText => VolumeScale.FormatPercent(Volume, IsMuted);
+
+    /// <summary>Nivel en decibelios ("-6 dB") o "Muted".</summary>
+    public string VolumeDecibelsText => VolumeScale.FormatDecibels(Volume, IsMuted);
+
     /// <summary>
-    /// Posición perceptual del slider (0-100, escala logarítmica -60..0 dB)
+    /// Posición perceptual del slider (0-100, escala logarítmica suave -24..0 dB)
     /// correspondiente al volumen relativo del proceso. Es independiente del
     /// volumen maestro del dispositivo de salida.
     /// </summary>
@@ -96,6 +106,8 @@ public sealed class ProcessItemViewModel(
             _volume = next;
             OnPropertyChanged(nameof(Volume));
             OnPropertyChanged(nameof(VolumePercent));
+            OnPropertyChanged(nameof(VolumePercentText));
+            OnPropertyChanged(nameof(VolumeDecibelsText));
             _volumeChanged?.Invoke(this, next);
         }
     }
@@ -109,6 +121,8 @@ public sealed class ProcessItemViewModel(
             if (_isMuted == value) return;
             _isMuted = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(VolumePercentText));
+            OnPropertyChanged(nameof(VolumeDecibelsText));
             _muteChanged?.Invoke(this, value);
         }
     }
@@ -118,6 +132,8 @@ public sealed class ProcessItemViewModel(
         if (_isMuted == muted) return;
         _isMuted = muted;
         OnPropertyChanged(nameof(IsMuted));
+        OnPropertyChanged(nameof(VolumePercentText));
+        OnPropertyChanged(nameof(VolumeDecibelsText));
     }
 
     public IReadOnlyList<string> InputDeviceIds
@@ -184,6 +200,7 @@ public sealed class ProcessItemViewModel(
     {
         State = representative.State;
         Volume = representative.Volume;
+        SetMuteFromSource(representative.IsMuted);
         InputDeviceIds = inputDeviceIds;
         OutputDeviceIds = outputDeviceIds;
         InputSessions = inputSessions;

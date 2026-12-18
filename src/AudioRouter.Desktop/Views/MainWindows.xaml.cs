@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -74,11 +75,87 @@ public partial class MainWindow : Window
             var round = 2;
             _ = DwmSetWindowAttribute(handle, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
             _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref round, sizeof(int));
+
+            // Con WindowChrome el maximizado puede invadir la barra de tareas;
+            // WM_GETMINMAXINFO acota el tamaño máximo al área de trabajo del
+            // monitor (sin la barra de tareas ni otros elementos reservados).
+            HwndSource.FromHwnd(handle)?.AddHook(WndProc);
         }
         catch
         {
             // En versiones antiguas de Windows el atributo no existe.
         }
+    }
+
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left; public int top; public int right; public int bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpMonitorInfo);
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_GETMINMAXINFO)
+        {
+            try
+            {
+                var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (monitor != IntPtr.Zero)
+                {
+                    var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                    if (GetMonitorInfo(monitor, ref info))
+                    {
+                        var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                        mmi.ptMaxPosition = new POINT
+                        {
+                            x = Math.Abs(info.rcWork.left - info.rcMonitor.left),
+                            y = Math.Abs(info.rcWork.top - info.rcMonitor.top)
+                        };
+                        mmi.ptMaxSize = new POINT
+                        {
+                            x = Math.Abs(info.rcWork.right - info.rcWork.left),
+                            y = Math.Abs(info.rcWork.bottom - info.rcWork.top)
+                        };
+                        Marshal.StructureToPtr(mmi, lParam, false);
+                        handled = true;
+                    }
+                }
+            }
+            catch
+            {
+                // defensa: si algo falla, WPF/Windows usan su valor por defecto
+            }
+        }
+
+        return IntPtr.Zero;
     }
 
     private void OnMinimizeClick(object sender, RoutedEventArgs e)
@@ -122,8 +199,8 @@ public partial class MainWindow : Window
         _viewModel.SelectedProcess = item;
         ScheduleRedraw();
 
-        // El slider de volumen de la tarjeta consume el arrastre: no debe
-        // iniciar un drag & drop del proceso.
+        // El slider de volumen y el botón de mute de la tarjeta consumen el
+        // arrastre: no deben iniciar un drag & drop del proceso.
         if (item.CanRoute && !IsInsideSlider(e.OriginalSource))
         {
             _mouseDownProcess = item;
@@ -137,7 +214,8 @@ public partial class MainWindow : Window
         var current = source as DependencyObject;
         while (current is not null)
         {
-            if (current is Slider) return true;
+            // Slider de volumen o botón de mute (ButtonBase cubre ToggleButton).
+            if (current is Slider or ButtonBase) return true;
             current = VisualTreeHelper.GetParent(current);
         }
 
@@ -225,12 +303,20 @@ public partial class MainWindow : Window
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (_viewModel is not null)
+        {
             _viewModel.Connections.CollectionChanged -= OnConnectionsChanged;
+            _viewModel.Processes.CollectionChanged -= OnConnectionsChanged;
+            _viewModel.InactiveProcesses.CollectionChanged -= OnConnectionsChanged;
+        }
 
         _viewModel = e.NewValue as MainViewModel;
 
         if (_viewModel is not null)
+        {
             _viewModel.Connections.CollectionChanged += OnConnectionsChanged;
+            _viewModel.Processes.CollectionChanged += OnConnectionsChanged;
+            _viewModel.InactiveProcesses.CollectionChanged += OnConnectionsChanged;
+        }
 
         ScheduleRedraw();
     }
@@ -273,6 +359,16 @@ public partial class MainWindow : Window
 
         var activeProcess = _viewModel.DraggingProcess ?? _viewModel.SelectedProcess;
 
+        // Defensa contra líneas fantasma: si el proceso ya no está en ninguna
+        // lista (sesión desaparecida), no se dibuja nada aunque la selección
+        // aún apunte a la instancia retirada.
+        if (activeProcess is not null
+            && !_viewModel.Processes.Contains(activeProcess)
+            && !_viewModel.InactiveProcesses.Contains(activeProcess))
+        {
+            activeProcess = null;
+        }
+
         var segments = new List<(RoutingConnection? Connection, Point Start, Point End, bool IsPreview)>();
         var signature = new StringBuilder();
 
@@ -311,6 +407,13 @@ public partial class MainWindow : Window
             foreach (var connection in _viewModel.Connections)
             {
                 if (connection.ProcessKey != activeProcess.Key) continue;
+
+                // Solo se dibujan líneas de sesiones que están sonando de
+                // verdad (Active). Una sesión inactiva/expirada igual puede
+                // existir en un dispositivo sin sonar: dibujarla (más fina)
+                // confundía porque parecía una ruta viva. Su destino se sigue
+                // viendo en los chips INPUT/OUTPUT de la tarjeta.
+                if (!connection.IsActive) continue;
 
                 if (connection.IsOutput)
                     TryAddSegment(connection, processControl, connection.SourceItem,

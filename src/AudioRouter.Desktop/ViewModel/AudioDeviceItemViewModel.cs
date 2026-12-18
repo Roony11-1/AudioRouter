@@ -21,6 +21,7 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
     private bool _isDropTarget;
     private float _volume;
     private bool _hasVolume;
+    private bool _hasMute;
     private bool _isMuted;
 
     protected AudioDeviceItemViewModel(
@@ -74,26 +75,39 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
 
     public bool HasVolume => _hasVolume;
 
+    public bool HasMute => _hasMute;
+
     public float Volume
     {
         get => _volume;
         private set
         {
             if (SetProperty(ref _volume, value))
+            {
                 OnPropertyChanged(nameof(VolumePercent));
+                OnPropertyChanged(nameof(VolumePercentText));
+                OnPropertyChanged(nameof(VolumeDecibelsText));
+            }
         }
     }
 
+    /// <summary>Porcentaje lineal como Windows ("39%") o "Muted".</summary>
+    public string VolumePercentText => VolumeScale.FormatPercentLinear(Volume, IsMuted);
+
+    /// <summary>Nivel en decibelios ("-6 dB") o "Muted".</summary>
+    public string VolumeDecibelsText => VolumeScale.FormatDecibels(Volume, IsMuted);
+
     /// <summary>
-    /// Posición perceptual del slider (0-100, escala logarítmica -60..0 dB)
-    /// correspondiente al volumen maestro del endpoint.
+    /// Posición del slider (0-100) del volumen maestro del endpoint en escala
+    /// LINEAL 1:1 con el scalar de Windows: coincide con el % del flyout de
+    /// Windows y con lo que hacen las teclas Fn+↑/↓.
     /// </summary>
     public double VolumePercent
     {
-        get => VolumeScale.ToPercent(Volume);
+        get => VolumeScale.ToPercentLinear(Volume);
         set
         {
-            var next = VolumeScale.ToAmplitude(value);
+            var next = VolumeScale.ToAmplitudeLinear(value);
             if (Math.Abs(next - _volume) < 0.00001f) return;
 
             _hasVolume = true;
@@ -110,7 +124,10 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
         {
             if (_isMuted == value) return;
             _isMuted = value;
+            _hasMute = true;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(VolumePercentText));
+            OnPropertyChanged(nameof(VolumeDecibelsText));
             _muteChanged?.Invoke(Id, value);
         }
     }
@@ -148,9 +165,12 @@ public abstract class AudioDeviceItemViewModel : ViewModelBase
 
     public void SetMuteFromSource(bool muted)
     {
+        _hasMute = true;
         if (_isMuted == muted) return;
         _isMuted = muted;
         OnPropertyChanged(nameof(IsMuted));
+        OnPropertyChanged(nameof(VolumePercentText));
+        OnPropertyChanged(nameof(VolumeDecibelsText));
     }
 
     protected void UpdateCore(
